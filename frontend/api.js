@@ -1,4 +1,4 @@
-const API_BASE = 'http://localhost:3000/api';
+const API_BASE = 'https://surplusfood-qcr7.onrender.com/api';
 
 async function apiRequest(endpoint, method = 'GET', body = null) {
     const token = localStorage.getItem('token');

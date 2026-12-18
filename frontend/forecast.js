@@ -1,7 +1,7 @@
 const BASE_API =
     typeof API_BASE_URL !== 'undefined'
         ? API_BASE_URL
-        : 'http://localhost:3000/api';
+        : 'https://surplusfood-qcr7.onrender.com/api';
 
 const $ = (id) => document.getElementById(id);
 const forecastForm = $('forecastForm');
@@ -775,6 +775,9 @@ function getAuthenticatedProviderId() {
     if (directId && Number(directId) > 0) return Number(directId);
 
     const token = localStorage.getItem('token') || localStorage.getItem('authToken');
+const headers = { 'Content-Type': 'application/json' };
+if (token) headers['Authorization'] = `Bearer ${token}`;
+
     if (token) {
         const payload = parseJwtPayload(token);
         const tokenId = payload?.provider_id ?? payload?.restaurant_id ?? payload?.user_id ?? payload?.id;
@@ -795,6 +798,8 @@ function applyAuthenticatedProvider() {
     hint.className = 'hint';
     hint.textContent = 'تم تحديده تلقائياً من حسابك.';
     providerIdInput.closest('.form-group').appendChild(hint);
+    return true;
+    state.providerId = id;
     return true;
 }
 
