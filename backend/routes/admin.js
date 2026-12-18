@@ -101,7 +101,7 @@ router.delete('/reject/:userId', async (req, res) => {
 router.get('/users', async (req, res) => {
     try {
         const [rows] = await db.query(
-            `SELECT user_id, full_name, email, phone, role, is_verified, compliance_points, created_at
+            `SELECT user_id, full_name, email, phone, role, is_verified, created_at
              FROM users
              ORDER BY created_at DESC`
         );
