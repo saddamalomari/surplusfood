@@ -40,11 +40,17 @@ router.post('/register', async (req, res) => {
         );
         const userId = userResult.insertId;
 
-        if (userRole === 'restaurant') {
-            await conn.query(
-                'INSERT INTO restaurants (user_id, business_name, address, terms_accepted) VALUES (?, ?, ?, TRUE)',
-                [userId, business_name || full_name, address || 'العقبة']
-            );
+if (userRole === 'restaurant') {
+    await conn.query(
+        'INSERT INTO restaurants (user_id, restaurant_name, business_name, address, phone) VALUES (?, ?, ?, ?, ?)',
+        [
+            userId,
+            business_name || full_name,
+            business_name || full_name,
+            address || 'العقبة',
+            phone
+        ]
+    );
         } else if (userRole === 'charity') {
             await conn.query(
                 'INSERT INTO charities (user_id, charity_name, license_number, license_doc_url) VALUES (?, ?, ?, ?)',
