@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="color-scheme" content="light dark">
+    <title>لوحة الجمعية الخيرية | منصة فائض الطعام</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="charity.css">
+    <link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#092B49">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+    <script>
+        try { var t = JSON.parse(localStorage.getItem('charity.prefs') || '{}').theme; if (t) document.documentElement.dataset.theme = t; } catch (e) {}
+    </script>
+</head>
+<body>
+<a href="#main" class="skip-link">تخطي إلى المحتوى</a>
+
+<header class="topbar">
+    <a class="brand" href="index.html"><i class="bi bi-heart-fill"></i> <span>قسم التبرعات الخيرية <small>منصة فائض الطعام</small></span></a>
+    <span class="welcome" id="charityWelcome"></span>
+    <div class="top-actions">
+        <button id="refreshBtn" type="button" class="icon-btn" aria-label="تحديث" title="تحديث"><i class="bi bi-arrow-clockwise"></i></button>
+        <button id="themeToggle" type="button" class="icon-btn" aria-label="الوضع الليلي" title="الوضع الليلي"><i class="bi bi-circle-half"></i></button>
+        <a href="index.html" class="icon-btn" aria-label="الرئيسية" title="الرئيسية"><i class="bi bi-house"></i></a>
+        <button id="logoutBtn" type="button" class="btn btn-warn">خروج</button>
+    </div>
+</header>
+
+<main class="container" id="main">
+    <div id="verifyBanner" class="banner warn" hidden>
+        <i class="bi bi-shield-lock"></i>
+        <div><strong>حساب الجمعية قيد المراجعة والتوثيق.</strong> يمكنك تصفح التبرعات المتاحة، لكن الحجز يُفتح بعد أن توثّق الإدارة الحساب.</div>
+    </div>
+
+    <div id="nextPickup" class="banner next" hidden></div>
+
+    <section class="stats" aria-label="ملخص النشاط">
+        <div class="stat s-blue"><i class="bi bi-stars"></i><div><span class="stat-label">مخصصة لجمعيتكم</span><span class="stat-value" id="dedicatedStatCount">0</span></div></div>
+        <div class="stat s-green"><i class="bi bi-box2-heart"></i><div><span class="stat-label">متاحة الآن</span><span class="stat-value" id="availableStatCount">0</span></div></div>
+        <div class="stat s-amber"><i class="bi bi-hourglass-split"></i><div><span class="stat-label">بانتظار الاستلام</span><span class="stat-value" id="pendingStatCount">0</span></div></div>
+        <div class="stat s-dark"><i class="bi bi-bag-check"></i><div><span class="stat-label">وجبات تم استلامها</span><span class="stat-value" id="receivedStatCount">0</span></div></div>
+    </section>
+
+    <section id="dedicatedDonationsSection" class="block" hidden aria-labelledby="dedTitle">
+        <div class="block-head">
+            <div>
+                <h2 id="dedTitle" class="t-blue"><i class="bi bi-stars"></i> تبرعات مخصصة لجمعيتكم</h2>
+                <p class="sub">وجبات فائضة خصّصها المزوّدون مباشرة لجمعيتكم</p>
+            </div>
+            <span class="count-badge blue" id="dedicatedCountBadge">0 تبرع مخصص</span>
+        </div>
+        <div id="dedicatedDonationsGrid" class="grid"></div>
+    </section>
+
+    <section class="block" aria-labelledby="availTitle">
+        <div class="block-head">
+            <div>
+                <h2 id="availTitle" class="t-green"><i class="bi bi-box2-heart"></i> التبرعات المتاحة للاستلام الآن</h2>
+                <p class="sub">الوجبات المجانية الفعّالة، الأقرب انتهاءً تظهر أولاً</p>
+            </div>
+            <span class="count-badge" id="availCount">0</span>
+        </div>
+        <div class="toolbar">
+            <input type="search" id="availSearch" placeholder="ابحث باسم الوجبة أو المطعم أو العنوان…" aria-label="بحث في التبرعات المتاحة">
+            <select id="availSort" aria-label="ترتيب">
+                <option value="soon">الأقرب انتهاءً</option>
+                <option value="qty">الأكبر كمية</option>
+                <option value="name">الاسم</option>
+            </select>
+        </div>
+        <div id="availableDonationsGrid" class="grid"></div>
+    </section>
+
+    <section class="block" id="historySection" aria-labelledby="histTitle">
+        <div class="block-head">
+            <div>
+                <h2 id="histTitle"><i class="bi bi-qr-code-scan t-green"></i> سجل التبرعات ورموز الاستلام</h2>
+                <p class="sub">أبرز رمز QR عند الوصول إلى موقع المطعم أو المزوّد</p>
+            </div>
+        </div>
+        <div class="tabs" id="historyTabs" role="tablist" aria-label="تصفية السجل"></div>
+        <div id="myDonationsGrid" class="grid"></div>
+    </section>
+</main>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<dialog id="claimDialog" aria-labelledby="claimTitle">
+    <form id="claimForm" class="modal-form" novalidate>
+        <h3 id="claimTitle">حجز التبرع</h3>
+        <div class="modal-info" id="claimInfo"></div>
+        <div class="field">
+            <label for="claimQty">الكمية التي ستستلمها الجمعية <small id="claimMax"></small></label>
+            <div class="stepper">
+                <button type="button" class="step" data-action="step" data-step="-1" aria-label="إنقاص">−</button>
+                <input type="number" id="claimQty" min="1" step="1" inputmode="numeric" required>
+                <button type="button" class="step" data-action="step" data-step="1" aria-label="زيادة">+</button>
+                <button type="button" class="chip" data-action="step-max">الكل</button>
+            </div>
+        </div>
+        <p class="hint"><i class="bi bi-info-circle"></i> بعد التأكيد يظهر رمز QR في سجل الجمعية لإبرازه عند الاستلام.</p>
+        <p class="modal-error" id="claimError" role="alert" hidden></p>
+        <div class="modal-actions">
+            <button type="submit" id="claimSubmit" class="btn btn-primary">تأكيد الحجز</button>
+            <button type="button" id="claimCancel" class="btn btn-secondary">إلغاء</button>
+        </div>
+    </form>
+</dialog>
+
+<dialog id="qrDialog" aria-labelledby="qrTitle">
+    <div class="modal-form center">
+        <h3 id="qrTitle">رمز الاستلام</h3>
+        <div class="qr-big" id="qrBox"></div>
+        <code class="token" id="qrToken"></code>
+        <div class="modal-actions">
+            <button type="button" id="qrCopy" class="btn btn-primary"><i class="bi bi-clipboard"></i> نسخ الكود</button>
+            <button type="button" id="qrClose" class="btn btn-secondary">إغلاق</button>
+        </div>
+    </div>
+</dialog>
+
+<dialog id="confirmDialog" aria-labelledby="confirmText">
+    <div class="modal-form">
+        <h3 id="confirmText"></h3>
+        <div class="modal-actions">
+            <button type="button" id="confirmYes" class="btn btn-danger">نعم، تأكيد</button>
+            <button type="button" id="confirmNo" class="btn btn-secondary">تراجع</button>
+        </div>
+    </div>
+</dialog>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="api.js"></script>
+<script src="charity.js"></script>
+</body>
+</html>
