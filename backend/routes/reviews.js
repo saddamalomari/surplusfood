@@ -74,7 +74,7 @@ router.get('/reports', authenticateToken, authorizeRoles('admin'), async (req, r
         const [rows] = await db.query(
             `SELECT rr.review_id, rr.comment, rr.report_status, rr.created_at,
                     u.full_name AS reporter_name, u.phone AS reporter_phone,
-                    r.restaurant_id, r.business_name, ru.user_id AS restaurant_user_id, ru.compliance_points
+                    r.restaurant_id, r.business_name, ru.user_id AS restaurant_user_id
              FROM ratings_reports rr
              JOIN users u ON rr.user_id = u.user_id
              JOIN restaurants r ON rr.restaurant_id = r.restaurant_id
