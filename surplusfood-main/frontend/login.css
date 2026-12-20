@@ -1,0 +1,203 @@
+:root {
+    --emerald-900: #0f3b2e;
+    --emerald-700: #1b5e48;
+    --emerald-100: #dcebe3;
+    --gold: #b8893b;
+    --gold-soft: #e3c98f;
+    --ink: #1c2b25;
+    --mist: #f3f7f4;
+    --line: #d8e3dc;
+}
+
+body {
+    font-family: 'Cairo', sans-serif;
+    color: var(--ink);
+    background: var(--mist);
+}
+
+/* ---------- التخطيط ---------- */
+.login-shell {
+    min-height: 100vh;
+    display: grid;
+    grid-template-columns: 1.05fr 1fr;
+}
+
+/* ---------- لوحة الهوية ---------- */
+.brand-panel {
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 2rem;
+    padding: 2.5rem clamp(1.5rem, 5vw, 4.5rem);
+    color: #fff;
+    background-color: var(--emerald-900);
+    /* حلقات متحدة المركز تذكّر بطبق طعام من الأعلى */
+    background-image:
+        repeating-radial-gradient(circle at 12% 112%, transparent 0 54px, rgba(227, 201, 143, .18) 54px 55px),
+        radial-gradient(120% 90% at 100% 0%, rgba(27, 94, 72, .55), transparent 60%);
+}
+
+.brand-logo {
+    display: inline-flex;
+    align-items: center;
+    gap: .75rem;
+    width: fit-content;
+    color: var(--gold-soft);
+    text-decoration: none;
+    font-family: 'Reem Kufi', 'Cairo', sans-serif;
+    font-weight: 700;
+    font-size: 1.35rem;
+}
+
+.brand-body {
+    max-width: 30rem;
+}
+
+.brand-title {
+    font-family: 'Reem Kufi', 'Cairo', sans-serif;
+    font-weight: 700;
+    font-size: clamp(1.9rem, 3.4vw, 2.9rem);
+    line-height: 1.55;
+    margin-bottom: 2rem;
+}
+
+.brand-points li {
+    padding: .35rem 1rem;
+    margin-bottom: .75rem;
+    border-inline-start: 2px solid var(--gold);
+    color: rgba(255, 255, 255, .86);
+    line-height: 1.9;
+}
+
+.brand-note {
+    color: var(--gold-soft);
+    font-size: .95rem;
+}
+
+/* ---------- لوحة النموذج ---------- */
+.form-panel {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 2rem 1.25rem;
+}
+
+.login-card {
+    width: 100%;
+    max-width: 440px;
+    padding: 2.25rem;
+    border-radius: 20px;
+    background: #fff;
+    border: 1px solid var(--line) !important;
+    box-shadow: 0 24px 60px -28px rgba(15, 59, 46, .35);
+    animation: cardIn .6s ease-out both;
+}
+
+.login-title {
+    font-weight: 700;
+    font-size: 1.7rem;
+    color: var(--emerald-900);
+    margin-bottom: .25rem;
+}
+
+.login-sub {
+    color: #5b6b63;
+    margin-bottom: 1.5rem;
+}
+
+/* ---------- الحقول ---------- */
+.form-label {
+    font-weight: 600;
+    font-size: .95rem;
+}
+
+.form-control {
+    height: 3.2rem;
+    border-radius: 12px;
+    border-color: var(--line);
+    background: var(--mist);
+}
+
+.form-control:focus {
+    background: #fff;
+    border-color: var(--emerald-700);
+    box-shadow: 0 0 0 .22rem rgba(27, 94, 72, .16);
+}
+
+.input-group > .form-control {
+    border-start-end-radius: 0;
+    border-end-end-radius: 0;
+}
+
+.btn-toggle {
+    width: 3.2rem;
+    border: 1px solid var(--line);
+    background: var(--mist);
+    color: #5b6b63;
+    border-start-start-radius: 12px;
+    border-end-start-radius: 12px;
+}
+
+.btn-toggle:hover {
+    color: var(--emerald-700);
+}
+
+.form-check-input:checked {
+    background-color: var(--emerald-700);
+    border-color: var(--emerald-700);
+}
+
+/* ---------- الأزرار والروابط ---------- */
+.login-card .btn-success {
+    --bs-btn-bg: var(--emerald-700);
+    --bs-btn-border-color: var(--emerald-700);
+    --bs-btn-hover-bg: var(--emerald-900);
+    --bs-btn-hover-border-color: var(--emerald-900);
+    --bs-btn-active-bg: var(--emerald-900);
+    --bs-btn-active-border-color: var(--emerald-900);
+    --bs-btn-disabled-bg: var(--emerald-700);
+    --bs-btn-disabled-border-color: var(--emerald-700);
+    height: 3.2rem;
+    border-radius: 12px;
+    font-size: 1.05rem;
+    box-shadow: 0 10px 22px -12px rgba(27, 94, 72, .8);
+}
+
+.link-brand {
+    color: var(--emerald-700);
+    text-decoration: none;
+}
+
+.link-brand:hover {
+    color: var(--gold);
+    text-decoration: underline;
+}
+
+:focus-visible {
+    outline: 3px solid var(--gold);
+    outline-offset: 2px;
+}
+
+.alert {
+    border-radius: 12px;
+    font-size: .95rem;
+}
+
+@keyframes cardIn {
+    from { opacity: 0; transform: translateY(14px); }
+    to   { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .login-card { animation: none; }
+}
+
+@media (max-width: 900px) {
+    .login-shell { grid-template-columns: 1fr; }
+    .brand-panel { padding: 1.5rem; gap: 1rem; }
+    .brand-body, .brand-note { display: none; }
+    .form-panel { padding: 1.5rem 1rem 2.5rem; margin-top: -1rem; }
+    .login-card { padding: 1.75rem 1.5rem; }
+}
