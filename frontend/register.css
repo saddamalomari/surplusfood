@@ -1,0 +1,274 @@
+:root {
+    --emerald-900: #0f3b2e;
+    --emerald-700: #1b5e48;
+    --emerald-100: #dcebe3;
+    --gold: #b8893b;
+    --gold-soft: #e3c98f;
+    --ink: #1c2b25;
+    --mist: #f3f7f4;
+    --line: #d8e3dc;
+}
+
+body {
+    font-family: 'Cairo', sans-serif;
+    color: var(--ink);
+    background: var(--mist);
+}
+
+/* ---------- التخطيط ---------- */
+.register-shell {
+    min-height: 100vh;
+    display: grid;
+    grid-template-columns: 1fr 1.15fr;
+}
+
+/* ---------- لوحة الهوية (ثابتة أثناء التمرير) ---------- */
+.brand-panel {
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 2rem;
+    padding: 2.5rem clamp(1.5rem, 4vw, 4rem);
+    color: #fff;
+    background-color: var(--emerald-900);
+    background-image:
+        repeating-radial-gradient(circle at 12% 112%, transparent 0 54px, rgba(227, 201, 143, .18) 54px 55px),
+        radial-gradient(120% 90% at 100% 0%, rgba(27, 94, 72, .55), transparent 60%);
+}
+
+.brand-logo {
+    display: inline-flex;
+    align-items: center;
+    gap: .75rem;
+    width: fit-content;
+    color: var(--gold-soft);
+    text-decoration: none;
+    font-family: 'Reem Kufi', 'Cairo', sans-serif;
+    font-weight: 700;
+    font-size: 1.35rem;
+}
+
+.brand-body { max-width: 28rem; }
+
+.brand-title {
+    font-family: 'Reem Kufi', 'Cairo', sans-serif;
+    font-weight: 700;
+    font-size: clamp(1.8rem, 3vw, 2.6rem);
+    line-height: 1.55;
+    margin-bottom: 2rem;
+}
+
+.brand-points li {
+    padding: .35rem 1rem;
+    margin-bottom: .75rem;
+    border-inline-start: 2px solid var(--gold);
+    color: rgba(255, 255, 255, .86);
+    line-height: 1.9;
+}
+
+.brand-note { color: var(--gold-soft); font-size: .95rem; }
+
+/* ---------- لوحة النموذج ---------- */
+.form-panel {
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    padding: 2.5rem 1.25rem;
+}
+
+.register-card {
+    width: 100%;
+    max-width: 560px;
+    padding: 2.25rem;
+    border-radius: 20px;
+    background: #fff;
+    border: 1px solid var(--line) !important;
+    box-shadow: 0 24px 60px -28px rgba(15, 59, 46, .35);
+    animation: cardIn .6s ease-out both;
+}
+
+.register-title {
+    font-weight: 700;
+    font-size: 1.7rem;
+    color: var(--emerald-900);
+    margin-bottom: .25rem;
+}
+
+.register-sub { color: #5b6b63; margin-bottom: 1.5rem; }
+
+fieldset { border: 0; padding: 0; margin: 0; }
+legend.form-label { float: none; width: auto; padding: 0; }
+
+/* ---------- اختيار نوع الحساب ---------- */
+.role-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: .6rem;
+}
+
+.role-card { position: relative; display: block; cursor: pointer; margin: 0; }
+
+.role-card input {
+    position: absolute;
+    opacity: 0;
+    inset: 0;
+    cursor: pointer;
+}
+
+.role-body {
+    display: flex;
+    flex-direction: column;
+    gap: .25rem;
+    height: 100%;
+    padding: .85rem .8rem;
+    border: 1.5px solid var(--line);
+    border-radius: 14px;
+    background: var(--mist);
+    transition: border-color .15s, background-color .15s, box-shadow .15s;
+}
+
+.role-name { font-weight: 700; font-size: .95rem; color: var(--emerald-900); }
+.role-desc { font-size: .8rem; line-height: 1.6; color: #5b6b63; }
+
+.role-card:hover .role-body { border-color: var(--emerald-700); }
+
+.role-card input:checked + .role-body {
+    border-color: var(--emerald-700);
+    background: var(--emerald-100);
+    box-shadow: inset 0 0 0 1px var(--emerald-700);
+}
+
+.role-card input:focus-visible + .role-body {
+    outline: 3px solid var(--gold);
+    outline-offset: 2px;
+}
+
+/* ---------- الحقول ---------- */
+.form-label { font-weight: 600; font-size: .95rem; }
+
+.form-control {
+    height: 3.1rem;
+    border-radius: 12px;
+    border-color: var(--line);
+    background: var(--mist);
+}
+
+.form-control:focus {
+    background: #fff;
+    border-color: var(--emerald-700);
+    box-shadow: 0 0 0 .22rem rgba(27, 94, 72, .16);
+}
+
+.input-group > .form-control {
+    border-start-end-radius: 0;
+    border-end-end-radius: 0;
+}
+
+.btn-toggle {
+    width: 3.1rem;
+    border: 1px solid var(--line);
+    background: var(--mist);
+    color: #5b6b63;
+    border-start-start-radius: 12px;
+    border-end-start-radius: 12px;
+}
+
+.btn-toggle:hover { color: var(--emerald-700); }
+
+.form-check-input:checked {
+    background-color: var(--emerald-700);
+    border-color: var(--emerald-700);
+}
+
+/* حقول خاصة بنوع الحساب */
+.role-fields {
+    padding: 1rem 1rem .25rem;
+    margin-bottom: 1rem;
+    border: 1px dashed var(--gold);
+    border-radius: 14px;
+    background: #fdfaf3;
+}
+
+.role-fields-head {
+    font-weight: 700;
+    color: var(--gold);
+    margin-bottom: .75rem;
+}
+
+.review-note {
+    padding: .75rem 1rem;
+    margin-bottom: 1rem;
+    border-radius: 12px;
+    background: var(--emerald-100);
+    color: var(--emerald-900);
+    font-size: .9rem;
+    line-height: 1.8;
+}
+
+/* مؤشر قوة كلمة المرور */
+.strength {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 4px;
+    margin-top: .6rem;
+}
+
+.strength span {
+    height: 4px;
+    border-radius: 4px;
+    background: var(--line);
+    transition: background-color .2s;
+}
+
+.strength[data-level="1"] span:nth-child(-n+1) { background: #c0392b; }
+.strength[data-level="2"] span:nth-child(-n+2) { background: var(--gold); }
+.strength[data-level="3"] span:nth-child(-n+3) { background: #6a9f4f; }
+.strength[data-level="4"] span:nth-child(-n+4) { background: var(--emerald-700); }
+
+/* ---------- الأزرار والروابط ---------- */
+.register-card .btn-success {
+    --bs-btn-bg: var(--emerald-700);
+    --bs-btn-border-color: var(--emerald-700);
+    --bs-btn-hover-bg: var(--emerald-900);
+    --bs-btn-hover-border-color: var(--emerald-900);
+    --bs-btn-active-bg: var(--emerald-900);
+    --bs-btn-active-border-color: var(--emerald-900);
+    --bs-btn-disabled-bg: var(--emerald-700);
+    --bs-btn-disabled-border-color: var(--emerald-700);
+    height: 3.2rem;
+    border-radius: 12px;
+    font-size: 1.05rem;
+    box-shadow: 0 10px 22px -12px rgba(27, 94, 72, .8);
+}
+
+.link-brand { color: var(--emerald-700); text-decoration: none; }
+.link-brand:hover { color: var(--gold); text-decoration: underline; }
+
+:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+
+.alert { border-radius: 12px; font-size: .95rem; }
+
+/* ---------- حركة واحدة عند التحميل ---------- */
+@keyframes cardIn {
+    from { opacity: 0; transform: translateY(14px); }
+    to   { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .register-card { animation: none; }
+    .role-body, .strength span { transition: none; }
+}
+
+/* ---------- الشاشات الصغيرة ---------- */
+@media (max-width: 900px) {
+    .register-shell { grid-template-columns: 1fr; }
+    .brand-panel { position: static; height: auto; padding: 1.5rem; gap: 1rem; }
+    .brand-body, .brand-note { display: none; }
+    .form-panel { padding: 1.5rem 1rem 2.5rem; margin-top: -1rem; }
+    .register-card { padding: 1.75rem 1.25rem; }
+    .role-grid { grid-template-columns: 1fr; }
+}

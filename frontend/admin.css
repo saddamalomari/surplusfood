@@ -1,0 +1,34 @@
+body {
+    font-family: 'Cairo', sans-serif;
+}
+
+.stat-card {
+    border: none;
+    border-radius: 14px;
+    transition: transform 0.2s ease;
+}
+
+.stat-card:hover {
+    transform: translateY(-3px);
+}
+
+.stat-value {
+    font-size: 1.5rem;
+    font-weight: 700;
+    color: #212529;
+}
+
+.stat-label {
+    font-size: 0.82rem;
+    color: #6c757d;
+}
+
+.admin-card {
+    border: none;
+    border-radius: 16px;
+}
+
+.table th {
+    font-size: 0.88rem;
+    white-space: nowrap;
+}

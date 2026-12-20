@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>التنبؤ الذكي والمشتريات والفائض</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="forecast.css" />
+    <link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#092B49">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+    <script>
+        // تطبيق الوضع الليلي قبل الرسم لتفادي الوميض
+        try { var t = JSON.parse(localStorage.getItem('forecast.prefs') || '{}').theme; if (t) document.documentElement.dataset.theme = t; } catch (e) {}
+    </script>
+</head>
+<body>
+    <a href="#main" class="skip-link">تخطي إلى المحتوى</a>
+
+    <header class="topbar">
+        <div class="brand">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.5 19 2c1 2 2 4.2 2 8 0 5.5-4.8 10-10 10Z"/><path d="M2 21c0-3 1.9-5.4 5.1-6.3"/></svg>
+            <span>منصة إدارة الطعام الذكية <small>التنبؤ والاستدامة</small></span>
+        </div>
+        <button class="icon-btn menu-toggle" id="menuToggle" aria-expanded="false" aria-controls="navLinks" aria-label="القائمة">☰</button>
+        <nav class="nav-links" id="navLinks" aria-label="التنقل الرئيسي">
+            <a href="index.html">الرئيسية</a>
+            <a href="charity.html">التبرعات</a>
+            <a href="admin.html">الإدارة</a>
+            <a href="forecast.html" class="active" aria-current="page">التنبؤ والمشتريات</a>
+        </nav>
+        <button class="icon-btn" id="themeToggle" aria-label="تبديل الوضع الليلي" title="تبديل الوضع الليلي">◐</button>
+    </header>
+
+    <main class="container" id="main">
+        <section class="card controls-card">
+            <div class="controls-head">
+                <div>
+                    <h1>التنبؤ اليومي بالوجبات والمواد الخام</h1>
+                    <p class="subtitle">اعرف كم ستبيع غداً، ماذا تشتري، وكم وجبة يمكن تحويلها للتبرع قبل أن تهدر.</p>
+                </div>
+                <span class="badge" id="forecastDateBadge">لم يتم التوليد بعد</span>
+            </div>
+
+            <form id="forecastForm" class="controls-grid" novalidate>
+                <div class="form-group">
+                    <label for="providerId">رقم المزود / المطعم</label>
+                    <input type="number" id="providerId" min="1" value="1" inputmode="numeric" required />
+                </div>
+
+                <div class="form-group">
+                    <label for="targetDate">التاريخ المستهدف</label>
+                    <input type="date" id="targetDate" aria-describedby="dateHint" />
+                    <div class="chips" role="group" aria-label="اختيارات سريعة للتاريخ">
+                        <button type="button" class="chip" data-offset="0">اليوم</button>
+                        <button type="button" class="chip" data-offset="1">غداً</button>
+                        <button type="button" class="chip" data-offset="2">بعد غد</button>
+                        <button type="button" class="chip" data-offset="">الافتراضي</button>
+                    </div>
+                    <small class="hint" id="dateHint">الافتراضي: يحدده النظام تلقائياً.</small>
+                </div>
+
+                <div class="form-group">
+                    <label for="safetyFactor">هامش الأمان <output id="safetyOut" for="safetyFactor">10%</output></label>
+                    <input type="range" id="safetyFactor" step="0.05" min="0" max="0.5" value="0.1" />
+                    <small class="hint">زيادة تُضاف على كمية المواد الخام لتغطية الطلب غير المتوقع.</small>
+                </div>
+
+                <div class="form-actions">
+                    <button type="submit" id="generateBtn" class="btn btn-primary">توليد التنبؤ الآن</button>
+                </div>
+            </form>
+
+            <div id="statusMessage" class="status-msg" role="alert" aria-live="polite"></div>
+        </section>
+
+        <section class="summary-grid" id="summaryCards" aria-label="ملخص التنبؤ">
+            <div class="stat-card">
+                <span class="stat-label">إجمالي الطلبات المتوقعة</span>
+                <span class="stat-value" id="totalOrders">0</span>
+            </div>
+            <div class="stat-card">
+                <span class="stat-label">إجمالي الفائض المتوقع</span>
+                <span class="stat-value surplus" id="totalSurplus">0</span>
+            </div>
+            <div class="stat-card">
+                <span class="stat-label">أصناف مواد خام بحاجة للشراء</span>
+                <span class="stat-value buy" id="materialsToBuyCount">0</span>
+            </div>
+            <div class="stat-card ring-card">
+                <div class="ring" id="surplusRing" style="--p:0" role="img" aria-label="نسبة الفائض"><span id="surplusPct">0%</span></div>
+                <span class="stat-label">حصة الفائض من الإنتاج المتوقع</span>
+            </div>
+        </section>
+
+        <section class="card" aria-labelledby="mealsTitle">
+            <div class="section-header">
+                <h2 id="mealsTitle">توقعات الوجبات وتحويل الفائض للتبرع</h2>
+                <button type="button" class="btn btn-donate" id="donateAllBtn" disabled>تحويل كل الفائض للتبرع</button>
+            </div>
+            <div class="toolbar">
+                <input type="search" id="mealSearch" class="search" placeholder="ابحث عن وجبة…" aria-label="ابحث عن وجبة" />
+                <select id="mealSort" aria-label="ترتيب الوجبات">
+                    <option value="default">الترتيب الافتراضي</option>
+                    <option value="surplus">الأعلى فائضاً</option>
+                    <option value="orders">الأعلى طلباً</option>
+                    <option value="name">الاسم</option>
+                </select>
+            </div>
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>الوجبة</th>
+                            <th>الطلب المتوقع</th>
+                            <th>الفائض المتوقع</th>
+                            <th>إجراء سريع</th>
+                        </tr>
+                    </thead>
+                    <tbody id="mealsTableBody">
+                        <tr><td colspan="4" class="empty-cell">اضغط على «توليد التنبؤ الآن» لعرض النتائج</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <section class="card" id="materialsCard" aria-labelledby="matTitle">
+            <div class="section-header">
+                <h2 id="matTitle">قائمة المشتريات الذكية للمواد الخام</h2>
+                <div class="btn-group">
+                    <button type="button" class="btn btn-ghost" id="copyBtn" disabled>نسخ القائمة</button>
+                    <button type="button" class="btn btn-ghost" id="csvBtn" disabled>تصدير CSV</button>
+                    <button type="button" class="btn btn-ghost" id="printBtn" disabled>طباعة</button>
+                </div>
+            </div>
+            <div class="toolbar">
+                <div class="segmented" role="group" aria-label="تصفية المواد">
+                    <button type="button" class="seg active" data-filter="all">الكل</button>
+                    <button type="button" class="seg" data-filter="buy">يحتاج شراء</button>
+                    <button type="button" class="seg" data-filter="ok">كافٍ</button>
+                </div>
+                <input type="search" id="matSearch" class="search" placeholder="ابحث عن مادة…" aria-label="ابحث عن مادة خام" />
+            </div>
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>المادة الخام</th>
+                            <th>الوحدة</th>
+                            <th>الرصيد الحالي</th>
+                            <th>الكمية التقديرية + الأمان</th>
+                            <th>المطلوب شراؤه</th>
+                            <th>الحالة</th>
+                        </tr>
+                    </thead>
+                    <tbody id="materialsTableBody">
+                        <tr><td colspan="6" class="empty-cell">لا توجد بيانات مشتريات معروضة بعد</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+        <section class="card" id="opsCard" aria-labelledby="opsTitle">
+            <div class="section-header">
+                <div>
+                    <h2 id="opsTitle">الإدارة التشغيلية: المواد الخام والوصفات والمبيعات اليومية</h2>
+                    <p class="subtitle">ثلاث خطوات تغذّي دقة التنبؤ: سجّل المخزون، اربط كل وجبة بمكوناتها، ثم أدخل مبيعات اليوم.</p>
+                </div>
+                <button type="button" id="refreshOpsBtn" class="btn btn-secondary">تحديث البيانات</button>
+            </div>
+
+            <div class="ops-grid">
+                <form id="materialForm" class="ops-box" novalidate>
+                    <h3><span class="step-no">1</span> إضافة أو تزويد مادة خام</h3>
+                    <div class="form-group">
+                        <label for="materialName">اسم المادة الخام</label>
+                        <input type="text" id="materialName" list="materialNames" placeholder="مثال: chicken أو طحين" autocomplete="off" required />
+                        <small class="hint">اختر مادة موجودة لتزويد مخزونها، أو اكتب اسماً جديداً.</small>
+                    </div>
+                    <div class="ops-row">
+                        <div class="form-group">
+                            <label for="materialUnit">الوحدة</label>
+                            <select id="materialUnit">
+                                <option value="kg">كيلوغرام (kg)</option>
+                                <option value="g">غرام (g)</option>
+                                <option value="piece">قطعة (piece)</option>
+                                <option value="liter">لتر (liter)</option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label for="materialStock">الكمية المضافة</label>
+                            <input type="number" id="materialStock" step="0.01" min="0" value="10" inputmode="decimal" required />
+                        </div>
+                    </div>
+                    <button type="submit" class="btn btn-primary">حفظ / تزويد المخزون</button>
+                </form>
+
+                <form id="recipeForm" class="ops-box" novalidate>
+                    <h3><span class="step-no">2</span> ربط وصفة وجبة بمكوّن خام</h3>
+                    <div class="form-group">
+                        <label for="recipeMealKey">اسم الوجبة (Meal Key)</label>
+                        <input type="text" id="recipeMealKey" list="mealKeys" placeholder="مثال: shawarma أو pizza" autocomplete="off" required />
+                    </div>
+                    <div class="ops-row">
+                        <div class="form-group">
+                            <label for="recipeMaterialSelect">المادة الخام</label>
+                            <select id="recipeMaterialSelect" required>
+                                <option value="">-- اختر المادة الخام --</option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label for="recipeQtyPerUnit">الاستهلاك لكل وجبة</label>
+                            <input type="number" id="recipeQtyPerUnit" step="0.001" min="0.001" inputmode="decimal" placeholder="مثال: 0.15" required />
+                        </div>
+                    </div>
+                    <button type="submit" class="btn btn-primary">حفظ مكوّن الوصفة</button>
+                </form>
+
+                <form id="salesForm" class="ops-box" novalidate>
+                    <h3><span class="step-no">3</span> تسجيل مبيعات يومية (خصم تلقائي)</h3>
+                    <div class="form-group">
+                        <label for="salesMealKey">اسم الوجبة</label>
+                        <input type="text" id="salesMealKey" list="mealKeys" placeholder="مثال: shawarma" autocomplete="off" required />
+                    </div>
+                    <div class="ops-row">
+                        <div class="form-group">
+                            <label for="salesDate">تاريخ البيع</label>
+                            <input type="date" id="salesDate" required />
+                        </div>
+                        <div class="form-group">
+                            <label for="preparedQty">الكمية المحضّرة</label>
+                            <input type="number" id="preparedQty" min="0" value="45" inputmode="numeric" required />
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label for="soldQty">الكمية المباعة فعلياً</label>
+                        <input type="number" id="soldQty" min="0" value="40" inputmode="numeric" required />
+                        <small class="hint sales-preview" id="salesPreview" aria-live="polite"></small>
+                    </div>
+                    <button type="submit" class="btn btn-primary">تسجيل المبيعات وخصم المخزون</button>
+                </form>
+            </div>
+
+            <div class="ops-tables">
+                <div>
+                    <h3>رصيد المواد الخام الحالي <span class="count-badge" id="materialsCount">0</span></h3>
+                    <div class="table-wrap">
+                        <table>
+                            <thead><tr><th>المادة الخام</th><th>الوحدة</th><th>الرصيد الحالي</th></tr></thead>
+                            <tbody id="currentMaterialsBody">
+                                <tr><td colspan="3" class="empty-cell">لا توجد مواد خام مسجلة بعد.</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+                <div>
+                    <h3>الوصفات المعرّفة حالياً <span class="count-badge" id="recipesCount">0</span></h3>
+                    <div class="table-wrap">
+                        <table>
+                            <thead><tr><th>الوجبة</th><th>المادة الخام</th><th>الاستهلاك / وجبة</th></tr></thead>
+                            <tbody id="currentRecipesBody">
+                                <tr><td colspan="3" class="empty-cell">لا توجد وصفات مسجلة بعد.</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+            <datalist id="mealKeys"></datalist>
+            <datalist id="materialNames"></datalist>
+        </section>
+    </main>
+
+    <div class="toasts" id="toasts" aria-live="polite"></div>
+
+    <dialog id="convertModal" aria-labelledby="convertTitle">
+        <form id="convertModalForm" class="modal-form" novalidate>
+            <div class="modal-head">
+                <h3 id="convertTitle">تحديد نوع تحويل الفائض</h3>
+                <p class="modal-info" id="modalMealInfo"></p>
+            </div>
+
+            <div class="form-group">
+                <label for="convertMode">نوع العرض / التحويل</label>
+                <select id="convertMode">
+                    <option value="donation">تبرع مجاني (مجاناً)</option>
+                    <option value="discounted">تخفيض بالسعر (عرض مخفّض)</option>
+                    <option value="charity">تبرع لجمعية محددة</option>
+                </select>
+                <small class="hint" id="modeHint">يظهر الفائض في قائمة التبرع المجانية ليستلمه المحتاجون.</small>
+            </div>
+
+            <div id="discountFields" style="display:none;" class="modal-grid">
+                <div class="form-group">
+                    <label for="originalPrice">السعر الأصلي (دينار)</label>
+                    <input type="number" id="originalPrice" step="0.05" min="0.05" inputmode="decimal" placeholder="مثال: 5.00" />
+                </div>
+                <div class="form-group">
+                    <label for="discountedPrice">السعر بعد التخفيض (دينار)</label>
+                    <input type="number" id="discountedPrice" step="0.05" min="0.05" inputmode="decimal" placeholder="مثال: 2.50" />
+                </div>
+                <p class="discount-preview" id="discountPreview" aria-live="polite"></p>
+            </div>
+
+            <div id="charityField" style="display:none;" class="form-group">
+                <label for="charitySelect">اختر الجمعية</label>
+                <select id="charitySelect">
+                    <option value="">-- اختر جمعية --</option>
+                </select>
+            </div>
+
+            <div class="form-group">
+                <label for="pickupHours">مهلة الاستلام</label>
+                <select id="pickupHours">
+                    <option value="2">خلال ساعتين</option>
+                    <option value="3" selected>خلال 3 ساعات</option>
+                    <option value="5">خلال 5 ساعات</option>
+                    <option value="12">خلال 12 ساعة</option>
+                </select>
+            </div>
+
+            <p class="modal-error" id="modalError" role="alert" hidden></p>
+
+            <div class="modal-actions">
+                <button type="submit" id="confirmConvertBtn" class="btn btn-primary">تأكيد التحويل</button>
+                <button type="button" id="cancelConvertBtn" class="btn btn-secondary">إلغاء</button>
+            </div>
+        </form>
+    </dialog>
+
+    <script src="api.js"></script>
+    <script src="forecast.js"></script>
+</body>
+</html>
