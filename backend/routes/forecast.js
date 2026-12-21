@@ -2,7 +2,9 @@ const express = require('express');
 const router = express.Router();
 const db = require('../config/db');
 
-const AI_SERVICE_URL = process.env.AI_SERVICE_URL || 'http://127.0.0.1:8001';
+const AI_SERVICE_URL = (
+    process.env.AI_SERVICE_URL || 'https://surplusfood-qcr7.onrender.com'
+).replace(/\/+$/, '');
 
 // 1. تسجيل مبيعات يومية وخصم المواد الخام تلقائياً حسب الوصفة (recipe)
 router.post('/sales', async (req, res) => {
@@ -33,10 +35,13 @@ router.post('/sales', async (req, res) => {
             [provider_id, meal_key, sale_date, dayOfWeek, Number(prepared_qty) || 0, Number(sold_qty)]
         );
 
-        const [recipeItems] = await conn.query(
-            'SELECT material_id, quantity_per_unit FROM recipes WHERE meal_key = ?',
-            [meal_key]
-        );
+const [recipeItems] = await conn.query(
+    `SELECT r.material_id, r.quantity_per_unit
+     FROM recipes r
+     INNER JOIN raw_materials m ON r.material_id = m.material_id
+     WHERE r.meal_key = ? AND m.provider_id = ?`,
+    [meal_key, provider_id]
+);
 
         for (const item of recipeItems) {
             const totalUsed = Number(sold_qty) * Number(item.quantity_per_unit);
@@ -70,15 +75,16 @@ router.post('/generate', async (req, res) => {
     }
 
     try {
-        const response = await fetch(`${AI_SERVICE_URL}/api/forecast/generate`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                provider_id: Number(provider_id),
-                target_date: target_date || null,
-                safety_factor: Number(safety_factor)
-            })
-        });
+const response = await fetch(`${AI_SERVICE_URL}/api/forecast/generate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+        provider_id: Number(provider_id),
+        target_date: target_date || null,
+        safety_factor: Number(safety_factor)
+    }),
+    signal: AbortSignal.timeout(25000)
+});
 
         const data = await response.json();
         if (!response.ok) {
@@ -406,24 +412,44 @@ router.get('/recipes/:providerId', async (req, res) => {
 
 // إضافة أو تحديث مكون في وصفة وجبة
 router.post('/recipes', async (req, res) => {
-    const { meal_key, material_id, quantity_per_unit } = req.body;
+    const { provider_id, meal_key, material_id, quantity_per_unit } = req.body;
 
-    if (!meal_key || !material_id || !quantity_per_unit || Number(quantity_per_unit) <= 0) {
+    if (!provider_id || !meal_key || !material_id || !quantity_per_unit || Number(quantity_per_unit) <= 0) {
         return res.status(400).json({
-            error: 'يرجى تحديد اسم الوجبة والمادة الخام والكمية المستهلكة للوجبة الواحدة'
+            error: 'يرجى تحديد المزود واسم الوجبة والمادة الخام والكمية المستهلكة للوجبة الواحدة'
         });
     }
 
     try {
         const normalizedMeal = meal_key.trim().toLowerCase();
+        const matId = Number(material_id);
+        const provId = Number(provider_id);
+
+        // التحقق من أن المادة الخام تابعة للمزوّد المطلوب
+        const [materialRows] = await db.query(
+            'SELECT material_id FROM raw_materials WHERE material_id = ? AND provider_id = ? LIMIT 1',
+            [matId, provId]
+        );
+
+        if (materialRows.length === 0) {
+            return res.status(404).json({
+                error: 'المادة الخام غير موجودة أو لا تتبع هذا المزود'
+            });
+        }
+
+        // البحث عن وصفة موجودة لنفس المزود والوجبة والمادة الخام
         const [existing] = await db.query(
-            `SELECT recipe_id FROM recipes WHERE meal_key = ? AND material_id = ? LIMIT 1`,
-            [normalizedMeal, Number(material_id)]
+            `SELECT r.recipe_id
+             FROM recipes r
+             INNER JOIN raw_materials m ON r.material_id = m.material_id
+             WHERE r.meal_key = ? AND r.material_id = ? AND m.provider_id = ?
+             LIMIT 1`,
+            [normalizedMeal, matId, provId]
         );
 
         if (existing.length > 0) {
             await db.query(
-                `UPDATE recipes SET quantity_per_unit = ? WHERE recipe_id = ?`,
+                'UPDATE recipes SET quantity_per_unit = ? WHERE recipe_id = ?',
                 [Number(quantity_per_unit), existing[0].recipe_id]
             );
             return res.json({
@@ -433,9 +459,8 @@ router.post('/recipes', async (req, res) => {
         }
 
         const [result] = await db.query(
-            `INSERT INTO recipes (meal_key, material_id, quantity_per_unit)
-             VALUES (?, ?, ?)`,
-            [normalizedMeal, Number(material_id), Number(quantity_per_unit)]
+            'INSERT INTO recipes (meal_key, material_id, quantity_per_unit) VALUES (?, ?, ?)',
+            [normalizedMeal, matId, Number(quantity_per_unit)]
         );
 
         return res.status(201).json({
