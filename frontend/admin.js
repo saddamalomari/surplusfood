@@ -46,6 +46,37 @@ function confirmDialog({ title, body, okText = 'تأكيد', okClass = 'btn-succ
     });
 }
 
+function editDialog({ title, fields, values }) {
+    return new Promise(resolve => {
+        const el = $('editModal'), modal = bootstrap.Modal.getOrCreateInstance(el), form = $('editForm');
+        $('editTitle').textContent = title;
+        $('editFields').innerHTML = fields.map(f => {
+            const v = values[f.key] ?? '';
+            if (f.type === 'checkbox') return `<div class="form-check form-switch mb-3"><input class="form-check-input" type="checkbox" name="${f.key}" id="f_${f.key}" ${v ? 'checked' : ''}><label class="form-check-label" for="f_${f.key}">${f.label}</label></div>`;
+            let input;
+            if (f.type === 'select') input = `<select class="form-select" name="${f.key}">${f.options.map(([val, txt]) => `<option value="${esc(val)}" ${String(val) === String(v) ? 'selected' : ''}>${esc(txt)}</option>`).join('')}</select>`;
+            else if (f.type === 'textarea') input = `<textarea class="form-control" name="${f.key}" rows="4">${esc(v)}</textarea>`;
+            else input = `<input class="form-control" type="${f.type || 'text'}" name="${f.key}" value="${esc(v)}" ${f.type === 'number' ? 'min="0" max="100"' : ''}>`;
+            return `<div class="mb-3"><label class="form-label small fw-bold">${f.label}</label>${input}</div>`;
+        }).join('');
+        let result = null;
+        form.onsubmit = ev => {
+            ev.preventDefault();
+            const out = {};
+            fields.forEach(f => {
+                const i = form.elements[f.key];
+                out[f.key] = f.type === 'checkbox' ? i.checked : f.type === 'number' ? Number(i.value) : i.value.trim();
+            });
+            const missing = fields.find(f => f.required && !out[f.key]);
+            if (missing) return showAlert(`الحقل «${missing.label}» مطلوب.`, 'danger');
+            result = out;
+            modal.hide();
+        };
+        el.addEventListener('hidden.bs.modal', () => resolve(result), { once: true });
+        modal.show();
+    });
+}
+
 function exportCSV(filename, headers, rows) {
     const line = r => r.map(c => `"${String(c ?? '').replace(/"/g, '""')}"`).join(',');
     const csv = '\ufeff' + [line(headers), ...rows.map(line)].join('\n');
@@ -144,6 +175,7 @@ function renderPending() {
             <td><div class="d-flex gap-1">
                 <button class="btn btn-success btn-sm verify-btn" data-id="${esc(a.user_id)}" data-role="${esc(a.role)}" data-name="${esc(name || a.full_name)}"><i class="bi bi-check-lg"></i> توثيق</button>
                 <button class="btn btn-outline-danger btn-sm reject-btn" data-id="${esc(a.user_id)}" data-name="${esc(name || a.full_name)}"><i class="bi bi-x-lg"></i> رفض</button>
+                <button class="btn btn-outline-secondary btn-sm edit-user-btn" data-id="${esc(a.user_id)}" title="تعديل"><i class="bi bi-pencil"></i></button>
             </div></td>
         </tr>`;
     }).join('');
@@ -216,10 +248,12 @@ function renderReports() {
             <td style="max-width:280px">${esc(r.comment)}</td>
             <td>${pointsPill(r.compliance_points)}</td>
             <td>${isOpen ? '<span class="badge bg-danger">قيد المراجعة</span>' : '<span class="badge bg-success">تمت المعالجة</span>'}</td>
-            <td>${isOpen ? `<div class="d-flex gap-1 flex-wrap">
-                <button class="btn btn-outline-danger btn-sm resolve-btn" data-id="${esc(r.review_id)}" data-deduct="10" data-name="${esc(r.business_name)}">خصم 10 نقاط وإغلاق</button>
-                <button class="btn btn-outline-secondary btn-sm resolve-btn" data-id="${esc(r.review_id)}" data-deduct="0" data-name="${esc(r.business_name)}">إغلاق بدون خصم</button>
-            </div>` : '<small class="text-muted">مغلق</small>'}</td>
+            <td><div class="d-flex gap-1 flex-wrap">
+                ${isOpen ? `<button class="btn btn-outline-danger btn-sm resolve-btn" data-id="${esc(r.review_id)}" data-deduct="10" data-name="${esc(r.business_name)}">خصم 10 نقاط وإغلاق</button>
+                <button class="btn btn-outline-secondary btn-sm resolve-btn" data-id="${esc(r.review_id)}" data-deduct="0" data-name="${esc(r.business_name)}">إغلاق بدون خصم</button>` : ''}
+                <button class="btn btn-outline-secondary btn-sm edit-report-btn" data-id="${esc(r.review_id)}" title="تعديل"><i class="bi bi-pencil"></i></button>
+                <button class="btn btn-outline-danger btn-sm del-report-btn" data-id="${esc(r.review_id)}" data-name="${esc(r.business_name)}" title="حذف"><i class="bi bi-trash"></i></button>
+            </div></td>
         </tr>`;
     }).join('');
 }
@@ -261,9 +295,13 @@ function renderUsers() {
         const status = sus ? '<span class="badge bg-danger">موقوف</span>'
             : u.is_verified ? '<span class="badge bg-success">موثق</span>'
             : '<span class="badge bg-warning text-dark">بانتظار التوثيق</span>';
-        const action = u.role === 'admin' ? '<small class="text-muted">—</small>'
-            : `<button class="btn btn-sm ${sus ? 'btn-outline-success' : 'btn-outline-danger'} status-btn" data-id="${esc(u.user_id)}" data-suspend="${sus ? 0 : 1}" data-name="${esc(u.full_name)}">
-                <i class="bi ${sus ? 'bi-play-circle' : 'bi-slash-circle'}"></i> ${sus ? 'تفعيل' : 'إيقاف'}</button>`;
+        const btn = (cls, ico, title, attrs) => `<button class="btn btn-sm ${cls}" title="${title}" ${attrs}><i class="bi ${ico}"></i></button>`;
+        const isAdmin = u.role === 'admin';
+        const action = `<div class="d-flex gap-1">
+            ${btn('btn-outline-secondary edit-user-btn', 'bi-pencil', 'تعديل', `data-id="${esc(u.user_id)}"`)}
+            ${isAdmin ? '' : btn(sus ? 'btn-outline-success status-btn' : 'btn-outline-warning status-btn', sus ? 'bi-play-circle' : 'bi-slash-circle', sus ? 'تفعيل' : 'إيقاف', `data-id="${esc(u.user_id)}" data-suspend="${sus ? 0 : 1}" data-name="${esc(u.full_name)}"`)}
+            ${isAdmin ? '' : btn('btn-outline-danger del-user-btn', 'bi-trash', 'حذف', `data-id="${esc(u.user_id)}" data-name="${esc(u.full_name)}"`)}
+        </div>`;
         return `<tr>
             <td>#${esc(u.user_id)}</td><td class="fw-bold">${esc(u.full_name)}</td><td>${esc(u.email)}</td>
             <td>${formatRole(u.role)}</td><td>${status}</td><td>${pointsPill(u.compliance_points)}</td><td>${action}</td></tr>`;
@@ -281,6 +319,73 @@ async function toggleUser(id, suspend, name) {
     loadUsers();
 }
 
+/* ---------- تعديل وحذف ---------- */
+const ROLE_OPTIONS = [['consumer', 'مستهلك'], ['restaurant', 'مطعم'], ['charity', 'جمعية خيرية'], ['admin', 'مدير']];
+
+async function editUser(id) {
+    const u = { ...(state.users.find(x => String(x.user_id) === String(id)) || {}), ...(state.pending.find(x => String(x.user_id) === String(id)) || {}) };
+    if (!u.user_id) return;
+    const extra = u.role === 'restaurant'
+        ? [{ key: 'business_name', label: 'اسم المطعم' }, { key: 'address', label: 'العنوان' }]
+        : u.role === 'charity'
+        ? [{ key: 'charity_name', label: 'اسم الجمعية' }, { key: 'license_number', label: 'رقم الترخيص' }]
+        : [];
+    const fields = [
+        { key: 'full_name', label: 'الاسم الكامل', required: true },
+        { key: 'email', label: 'البريد الإلكتروني', type: 'email', required: true },
+        { key: 'phone', label: 'الهاتف' },
+        { key: 'role', label: 'الدور', type: 'select', options: ROLE_OPTIONS },
+        ...extra,
+        { key: 'compliance_points', label: 'نقاط الالتزام (0 - 100)', type: 'number' },
+        { key: 'is_verified', label: 'حساب موثق', type: 'checkbox' }
+    ];
+    const data = await editDialog({ title: `تعديل: ${u.full_name}`, fields, values: { ...u, is_verified: !!u.is_verified } });
+    if (!data) return;
+    // يتطلب مسار PUT /admin/users/:id في الخادم
+    const d = await apiRequest(`/admin/users/${id}`, 'PUT', data);
+    if (d.error) return showAlert(d.error, 'danger');
+    logAction(`تعديل المستخدم: ${u.full_name}`);
+    showAlert(d.message || 'تم حفظ التعديلات.', 'success');
+    loadAll();
+}
+
+async function deleteUser(id, name) {
+    if (!await confirmDialog({ title: 'حذف المستخدم', body: `سيتم حذف حساب «${name}» وكل بياناته نهائياً ولا يمكن التراجع.`, okText: 'حذف نهائي', okClass: 'btn-danger' })) return;
+    // يتطلب مسار DELETE /admin/users/:id في الخادم
+    const d = await apiRequest(`/admin/users/${id}`, 'DELETE');
+    if (d.error) return showAlert(d.error, 'danger');
+    logAction(`حذف المستخدم: ${name}`);
+    showAlert(d.message || 'تم حذف المستخدم.', 'warning');
+    loadAll();
+}
+
+async function editReport(id) {
+    const r = state.reports.find(x => String(x.review_id) === String(id));
+    if (!r) return;
+    const fields = [
+        { key: 'comment', label: 'تفاصيل البلاغ', type: 'textarea', required: true },
+        { key: 'report_status', label: 'الحالة', type: 'select', options: [['pending', 'قيد المراجعة'], ['resolved', 'تمت المعالجة']] }
+    ];
+    const data = await editDialog({ title: `تعديل بلاغ ضد: ${r.business_name}`, fields, values: { ...r, report_status: r.report_status === 'pending' ? 'pending' : 'resolved' } });
+    if (!data) return;
+    // يتطلب مسار PUT /reviews/reports/:id في الخادم
+    const d = await apiRequest(`/reviews/reports/${id}`, 'PUT', data);
+    if (d.error) return showAlert(d.error, 'danger');
+    logAction(`تعديل بلاغ ضد ${r.business_name}`);
+    showAlert(d.message || 'تم حفظ التعديلات.', 'success');
+    loadReports();
+}
+
+async function deleteReport(id, name) {
+    if (!await confirmDialog({ title: 'حذف البلاغ', body: `سيتم حذف البلاغ ضد «${name}» نهائياً.`, okText: 'حذف', okClass: 'btn-danger' })) return;
+    // يتطلب مسار DELETE /reviews/reports/:id في الخادم
+    const d = await apiRequest(`/reviews/reports/${id}`, 'DELETE');
+    if (d.error) return showAlert(d.error, 'danger');
+    logAction(`حذف بلاغ ضد ${name}`);
+    showAlert(d.message || 'تم حذف البلاغ.', 'warning');
+    loadReports();
+}
+
 /* ---------- التحميل والأحداث ---------- */
 async function loadAll() {
     await Promise.all([loadStats(), loadPendingAccounts(), loadReports(), loadUsers()]);
@@ -294,6 +399,10 @@ document.addEventListener('click', e => {
     else if (b.classList.contains('reject-btn')) rejectAccount(b.dataset.id, b.dataset.name);
     else if (b.classList.contains('resolve-btn')) resolveReport(b.dataset.id, Number(b.dataset.deduct), b.dataset.name);
     else if (b.classList.contains('status-btn')) toggleUser(b.dataset.id, Number(b.dataset.suspend), b.dataset.name);
+    else if (b.classList.contains('edit-user-btn')) editUser(b.dataset.id);
+    else if (b.classList.contains('del-user-btn')) deleteUser(b.dataset.id, b.dataset.name);
+    else if (b.classList.contains('edit-report-btn')) editReport(b.dataset.id);
+    else if (b.classList.contains('del-report-btn')) deleteReport(b.dataset.id, b.dataset.name);
     else if (b.classList.contains('copy-btn')) navigator.clipboard.writeText(b.dataset.copy).then(() => showAlert('تم نسخ البريد.', 'info'));
 });
 
