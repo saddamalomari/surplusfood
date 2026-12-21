@@ -42,7 +42,8 @@ router.get('/stats', async (req, res) => {
             pending_verifications: pendingCount.total
         });
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        console.error(err);
+        res.status(500).json({ error: 'تعذر جلب الإحصاءات' });
     }
 });
 
@@ -61,7 +62,8 @@ router.get('/pending-accounts', async (req, res) => {
         );
         res.json(rows);
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        console.error(err);
+        res.status(500).json({ error: 'تعذر جلب الطلبات' });
     }
 });
 
@@ -77,7 +79,8 @@ router.put('/verify/:userId', async (req, res) => {
         }
         res.json({ message: 'تم توثيق وتفعيل الحساب بنجاح' });
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        console.error(err);
+        res.status(500).json({ error: 'تعذر توثيق الحساب' });
     }
 });
 
@@ -93,7 +96,8 @@ router.delete('/reject/:userId', async (req, res) => {
         }
         res.json({ message: 'تم رفض وحذف الحساب بنجاح' });
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        console.error(err);
+        res.status(500).json({ error: 'تعذر رفض الحساب' });
     }
 });
 
@@ -101,13 +105,103 @@ router.delete('/reject/:userId', async (req, res) => {
 router.get('/users', async (req, res) => {
     try {
         const [rows] = await db.query(
-            `SELECT user_id, full_name, email, phone, role, is_verified, created_at
+            `SELECT user_id, full_name, email, phone, role, is_verified, is_active, created_at
              FROM users
              ORDER BY created_at DESC`
         );
         res.json(rows);
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        console.error(err);
+        res.status(500).json({ error: 'تعذر جلب المستخدمين' });
+    }
+});
+
+// 6. إيقاف أو تفعيل حساب
+router.put('/users/:id/status', async (req, res) => {
+    try {
+        const suspended = Boolean(req.body.suspended);
+        const [result] = await db.query(
+            "UPDATE users SET is_active = ? WHERE user_id = ? AND role <> 'admin'",
+            [suspended ? 0 : 1, req.params.id]
+        );
+        if (result.affectedRows === 0) {
+            return res.status(404).json({ error: 'الحساب غير موجود أو لا يمكن تعديله' });
+        }
+        res.json({ message: suspended ? 'تم إيقاف الحساب' : 'تم تفعيل الحساب' });
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: 'تعذر تحديث الحساب' });
+    }
+});
+
+// 7. حذف حساب
+router.delete('/users/:id', async (req, res) => {
+    try {
+        const [result] = await db.query(
+            "DELETE FROM users WHERE user_id = ? AND role <> 'admin'",
+            [req.params.id]
+        );
+        if (result.affectedRows === 0) {
+            return res.status(404).json({ error: 'الحساب غير موجود أو لا يمكن حذفه' });
+        }
+        res.json({ message: 'تم حذف الحساب' });
+    } catch (err) {
+        console.error(err);
+        if (err.code === 'ER_ROW_IS_REFERENCED_2') {
+            return res.status(409).json({ error: 'للحساب سجلات مرتبطة، استخدم الإيقاف بدل الحذف' });
+        }
+        res.status(500).json({ error: 'تعذر حذف الحساب' });
+    }
+});
+
+// 8. جلب جميع الوجبات (بأسماء الحقول التي تتوقعها الواجهة)
+router.get('/meals', async (req, res) => {
+    try {
+        const [rows] = await db.query(
+            `SELECT m.*, r.business_name, r.user_id AS restaurant_id,
+                    m.quantity_available AS quantity,
+                    m.pickup_deadline AS expires_at,
+                    CASE m.status WHEN 'active' THEN 'available' WHEN 'sold_out' THEN 'sold' ELSE m.status END AS status
+             FROM meals m
+             JOIN restaurants r ON m.restaurant_id = r.restaurant_id
+             ORDER BY m.created_at DESC`
+        );
+        res.json(rows);
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: 'تعذر جلب الوجبات' });
+    }
+});
+
+// 9. إيقاف أو إعادة تفعيل عرض
+router.put('/meals/:id/suspend', async (req, res) => {
+    try {
+        const suspended = Boolean(req.body.suspended);
+        const sql = suspended
+            ? "UPDATE meals SET status = 'suspended' WHERE meal_id = ? AND status <> 'deleted'"
+            : `UPDATE meals SET status = CASE
+                   WHEN pickup_deadline <= NOW() THEN 'expired'
+                   WHEN quantity_available <= 0 THEN 'sold_out'
+                   ELSE 'active' END
+               WHERE meal_id = ? AND status = 'suspended'`;
+        const [result] = await db.query(sql, [req.params.id]);
+        if (result.affectedRows === 0) return res.status(404).json({ error: 'العرض غير موجود أو لا يمكن تعديله' });
+        res.json({ message: suspended ? 'تم إيقاف العرض' : 'تم إلغاء إيقاف العرض' });
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: 'تعذر تحديث العرض' });
+    }
+});
+
+// 10. حذف عرض مخالف (حذف ظاهري للحفاظ على سجل الحجوزات)
+router.delete('/meals/:id', async (req, res) => {
+    try {
+        const [result] = await db.query("UPDATE meals SET status = 'deleted' WHERE meal_id = ?", [req.params.id]);
+        if (result.affectedRows === 0) return res.status(404).json({ error: 'العرض غير موجود' });
+        res.json({ message: 'تم حذف العرض' });
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: 'تعذر حذف العرض' });
     }
 });
 

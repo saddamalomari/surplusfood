@@ -63,10 +63,12 @@ router.post('/', authenticateToken, authorizeRoles('consumer'), async (req, res)
         // خصم الكمية وتحديث حالة الوجبة إذا نفدت
         const newQty = meal.quantity_available - qty;
         const newStatus = newQty === 0 ? 'sold_out' : 'active';
-        await conn.query(
-            'UPDATE meals SET quantity_available = ?, status = ? WHERE meal_id = ?',
-            [newQty, newStatus, meal_id]
-        );
+   await conn.query(
+    `UPDATE meals SET quantity_available = quantity_available + ?,
+        status = CASE WHEN status = 'sold_out' THEN 'active' ELSE status END
+     WHERE meal_id = ?`,
+    [reservation.quantity, reservation.meal_id]
+);
 
         // توليد كود QR فريد
         const qrToken = 'QR-RES-' + crypto.randomBytes(4).toString('hex').toUpperCase();

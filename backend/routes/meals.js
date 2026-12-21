@@ -117,7 +117,7 @@ router.get('/my-meals', authenticateToken, authorizeRoles('restaurant'), async (
         const [rows] = await db.query(
             `SELECT m.* FROM meals m
              JOIN restaurants r ON m.restaurant_id = r.restaurant_id
-             WHERE r.user_id = ?
+             WHERE r.user_id = ? AND m.status <> 'deleted'
              ORDER BY m.created_at DESC`,
             [req.user.user_id]
         );
