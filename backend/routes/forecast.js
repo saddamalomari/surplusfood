@@ -6,6 +6,8 @@ const AI_SERVICE_URL = (
     process.env.AI_SERVICE_URL || 'https://surplusfood-qcr7.onrender.com'
 ).replace(/\/+$/, '');
 
+const AI_SERVICE_TIMEOUT_MS = Number(process.env.AI_SERVICE_TIMEOUT_MS || 90000);
+
 // 1. تسجيل مبيعات يومية وخصم المواد الخام تلقائياً حسب الوصفة (recipe)
 router.post('/sales', async (req, res) => {
     const { provider_id, meal_key, sale_date, prepared_qty = 0, sold_qty } = req.body;
@@ -35,13 +37,13 @@ router.post('/sales', async (req, res) => {
             [provider_id, meal_key, sale_date, dayOfWeek, Number(prepared_qty) || 0, Number(sold_qty)]
         );
 
-const [recipeItems] = await conn.query(
-    `SELECT r.material_id, r.quantity_per_unit
-     FROM recipes r
-     INNER JOIN raw_materials m ON r.material_id = m.material_id
-     WHERE r.meal_key = ? AND m.provider_id = ?`,
-    [meal_key, provider_id]
-);
+        const [recipeItems] = await conn.query(
+            `SELECT r.material_id, r.quantity_per_unit
+             FROM recipes r
+             INNER JOIN raw_materials m ON r.material_id = m.material_id
+             WHERE r.meal_key = ? AND m.provider_id = ?`,
+            [meal_key, provider_id]
+        );
 
         for (const item of recipeItems) {
             const totalUsed = Number(sold_qty) * Number(item.quantity_per_unit);
@@ -75,16 +77,16 @@ router.post('/generate', async (req, res) => {
     }
 
     try {
-const response = await fetch(`${AI_SERVICE_URL}/api/forecast/generate`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-        provider_id: Number(provider_id),
-        target_date: target_date || null,
-        safety_factor: Number(safety_factor)
-    }),
-    signal: AbortSignal.timeout(25000)
-});
+        const response = await fetch(`${AI_SERVICE_URL}/api/forecast/generate`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                provider_id: Number(provider_id),
+                target_date: target_date || null,
+                safety_factor: Number(safety_factor)
+            }),
+            signal: AbortSignal.timeout(AI_SERVICE_TIMEOUT_MS)
+        });
 
         const data = await response.json();
         if (!response.ok) {
@@ -94,8 +96,11 @@ const response = await fetch(`${AI_SERVICE_URL}/api/forecast/generate`, {
         return res.json(data);
     } catch (err) {
         console.error('AI service connection error:', err);
-        return res.status(502).json({
-            error: 'تعذر الاتصال بخدمة التنبؤ (Python AI Service)',
+        const isTimeout = err?.name === 'TimeoutError' || err?.name === 'AbortError';
+        return res.status(isTimeout ? 504 : 502).json({
+            error: isTimeout
+                ? 'انتهت مهلة انتظار خدمة التنبؤ (قد تكون في وضع الإقلاع على Render)'
+                : 'تعذر الاتصال بخدمة التنبؤ (Python AI Service)',
             details: err.message
         });
     }
