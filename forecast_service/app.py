@@ -1,12 +1,13 @@
+import gc
 import logging
 import os
 from datetime import date, timedelta
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
-import mysql.connector
+import pymysql
+from pymysql.cursors import DictCursor
 import pandas as pd
-from prophet import Prophet
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -38,27 +39,43 @@ class ForecastRequest(BaseModel):
 
 
 def get_db_connection():
+    host = os.getenv("DB_HOST", "localhost")
+    port = int(os.getenv("DB_PORT", "3306"))
     ssl_disabled = os.getenv("DB_SSL_DISABLED", "false").lower() in ("1", "true", "yes")
+
     connect_kwargs = {
-        "host": os.getenv("DB_HOST", "localhost"),
-        "port": int(os.getenv("DB_PORT", "3306")),
+        "host": host,
+        "port": port,
         "user": os.getenv("DB_USER", "root"),
         "password": os.getenv("DB_PASSWORD", ""),
         "database": os.getenv("DB_NAME", "surplus_food_db"),
-        "connection_timeout": int(os.getenv("DB_CONNECT_TIMEOUT", "10")),
+        "connect_timeout": int(os.getenv("DB_CONNECT_TIMEOUT", "10")),
+        "cursorclass": DictCursor,
+        "autocommit": False,
     }
-    if not ssl_disabled and os.getenv("DB_HOST", "localhost") not in ("localhost", "127.0.0.1"):
-        ssl_ca = os.getenv("DB_SSL_CA")
+
+    if not ssl_disabled and host not in ("localhost", "127.0.0.1"):
+        ssl_ca = os.getenv("DB_SSL_CA", "").strip()
         if ssl_ca:
-            connect_kwargs["ssl_ca"] = ssl_ca
-            connect_kwargs["ssl_verify_cert"] = True
+            connect_kwargs["ssl"] = {"ca": ssl_ca}
         else:
-            connect_kwargs["ssl_disabled"] = False
-    return mysql.connector.connect(**connect_kwargs)
+            # تفعيل TLS مع TiDB Cloud بدون الاعتماد على C-extension الخاص بـ mysql-connector
+            connect_kwargs["ssl"] = {}
+
+    return pymysql.connect(**connect_kwargs)
+
+
+def _moving_average_fallback(df_clean: pd.DataFrame) -> float:
+    recent_vals = df_clean.tail(7)["y"].astype(float)
+    if recent_vals.empty:
+        return 0.0
+    # متوسط أُسّي خفيف لتقليل حساسية الذاكرة
+    ewm_val = recent_vals.ewm(span=min(7, len(recent_vals)), adjust=False).mean().iloc[-1]
+    return max(0.0, float(ewm_val))
 
 
 def predict_meal_demand(df_meal: pd.DataFrame, target_dt: date) -> float:
-    """التنبؤ بطلبات الوجبة لليوم المستهدف عبر Prophet أو المتوسط المتحرك للبيانات القصيرة."""
+    """التنبؤ بطلبات الوجبة عبر المتوسط الأُسّي افتراضياً أو Prophet عند تفعيله صراحةً."""
     if df_meal.empty:
         return 0.0
 
@@ -67,21 +84,31 @@ def predict_meal_demand(df_meal: pd.DataFrame, target_dt: date) -> float:
     df_clean["y"] = df_clean["sold_qty"].clip(lower=0).astype(float)
     df_clean = df_clean.groupby("ds", as_index=False)["y"].sum().sort_values("ds")
 
-    if len(df_clean) < 14:
-        avg_recent = df_clean.tail(7)["y"].mean()
-        return max(0.0, float(avg_recent))
+    use_prophet = os.getenv("USE_PROPHET", "false").lower() in ("1", "true", "yes")
+    if not use_prophet or len(df_clean) < 14:
+        return _moving_average_fallback(df_clean)
 
-    model = Prophet(
-        daily_seasonality=False,
-        weekly_seasonality=True,
-        yearly_seasonality=False,
-    )
-    model.fit(df_clean[["ds", "y"]])
+    try:
+        from prophet import Prophet
 
-    future_df = pd.DataFrame({"ds": [pd.to_datetime(target_dt)]})
-    forecast_df = model.predict(future_df)
-    yhat = float(forecast_df.iloc[0]["yhat"])
-    return max(0.0, yhat)
+        model = Prophet(
+            daily_seasonality=False,
+            weekly_seasonality=True,
+            yearly_seasonality=False,
+        )
+        model.fit(df_clean[["ds", "y"]])
+
+        future_df = pd.DataFrame({"ds": [pd.to_datetime(target_dt)]})
+        forecast_df = model.predict(future_df)
+        yhat = float(forecast_df.iloc[0]["yhat"])
+        del model, future_df, forecast_df
+        return max(0.0, yhat)
+    except Exception:
+        logger.warning("Prophet fallback to EWM triggered for target_date=%s", target_dt, exc_info=True)
+        return _moving_average_fallback(df_clean)
+    finally:
+        del df_clean
+        gc.collect()
 
 
 @app.get("/health")
@@ -104,7 +131,7 @@ def generate_forecast(req: ForecastRequest):
     cursor = None
     try:
         conn = get_db_connection()
-        cursor = conn.cursor(dictionary=True)
+        cursor = conn.cursor()
 
         lookback_days = int(os.getenv("FORECAST_LOOKBACK_DAYS", "365"))
         cutoff_date = target_dt - timedelta(days=lookback_days)
@@ -131,6 +158,7 @@ def generate_forecast(req: ForecastRequest):
 
         df_sales = pd.DataFrame(sales_rows)
         unique_meals = df_sales["meal_key"].unique().tolist()
+        del sales_rows
 
         cursor.execute(
             """
@@ -180,6 +208,12 @@ def generate_forecast(req: ForecastRequest):
                         predicted_orders_raw * float(r["quantity_per_unit"])
                     )
 
+            del meal_df, recent_df, surplus_series
+            gc.collect()
+
+        del df_sales
+        gc.collect()
+
         raw_materials_to_buy = []
 
         for mid, mat in materials.items():
@@ -200,7 +234,6 @@ def generate_forecast(req: ForecastRequest):
                 }
             )
 
-        # حفظ تنبؤات الوجبات دون تكرار إجمالي مشتريات المواد الخام في كل صف
         upsert_forecast_sql = """
             INSERT INTO daily_forecasts
                 (provider_id, target_date, meal_key, predicted_orders, expected_surplus_qty)
@@ -233,12 +266,21 @@ def generate_forecast(req: ForecastRequest):
     except HTTPException:
         raise
     except Exception:
-        if conn and conn.is_connected():
-            conn.rollback()
+        if conn is not None:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
         logger.exception("Failed to generate forecast for provider_id=%s", req.provider_id)
         raise HTTPException(status_code=500, detail="حدث خطأ داخلي أثناء توليد التنبؤ")
     finally:
-        if cursor:
-            cursor.close()
-        if conn and conn.is_connected():
-            conn.close()
+        if cursor is not None:
+            try:
+                cursor.close()
+            except Exception:
+                pass
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
