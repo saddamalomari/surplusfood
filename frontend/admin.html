@@ -47,8 +47,10 @@
         <div class="col-6 col-md-4 col-lg-2"><div class="stat-card attention calm" id="pendingCard" role="button" tabindex="0"><div class="stat-icon bg-warning-subtle text-warning-emphasis"><i class="bi bi-hourglass-split"></i></div><div><div class="stat-value" id="statPending">0</div><div class="stat-label">بانتظار التوثيق</div></div></div></div>
     </section>
 
-    <ul class="nav admin-tabs mb-3" role="tablist">
+    <ul class="nav admin-tabs mb-3 flex-wrap" role="tablist">
         <li class="nav-item"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tabPending" id="tabPendingBtn">طلبات التوثيق<span class="tab-count" id="cntPending">0</span></button></li>
+        <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabMeals" id="tabMealsBtn">الوجبات والعروض<span class="tab-count" id="cntMeals">0</span><span class="tab-dot d-none" id="dotMeals" title="عروض عليها بلاغات"></span></button></li>
+        <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabOrders" id="tabOrdersBtn">الطلبات والحجوزات<span class="tab-count" id="cntOrders">0</span><span class="tab-dot d-none" id="dotOrders" title="طلبات في نزاع"></span></button></li>
         <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabReports">بلاغات سلامة الغذاء<span class="tab-count" id="cntReports">0</span></button></li>
         <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabUsers">المستخدمون<span class="tab-count" id="cntUsers">0</span></button></li>
         <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabLog">سجل النشاط</button></li>
@@ -77,6 +79,49 @@
                         <th>النوع</th><th>اسم الجهة</th><th>المسؤول</th><th>البريد والهاتف</th><th>التفاصيل / الترخيص</th><th>الإجراء</th>
                     </tr></thead>
                     <tbody id="pendingTable"><tr><td colspan="7" class="empty-state">جاري تحميل الطلبات...</td></tr></tbody>
+                </table>
+            </div>
+        </section>
+
+        <!-- الوجبات والعروض -->
+        <section class="tab-pane fade admin-card" id="tabMeals">
+            <div class="toolbar">
+                <input type="search" id="mealSearch" class="form-control form-control-sm search" placeholder="ابحث باسم الوجبة أو المطعم">
+                <select id="mealStatus" class="form-select form-select-sm w-auto">
+                    <option value="">كل الحالات</option>
+                    <option value="available">متاحة</option><option value="reserved">محجوزة</option><option value="sold">مباعة</option>
+                    <option value="expired">منتهية</option><option value="suspended">موقوفة</option><option value="deleted">محذوفة</option>
+                </select>
+                <div class="form-check form-switch mb-0 mx-1">
+                    <input class="form-check-input" type="checkbox" id="mealReported">
+                    <label class="form-check-label small" for="mealReported">عليها بلاغات فقط</label>
+                </div>
+                <button id="exportMeals" class="btn btn-outline-secondary btn-sm ms-auto me-0"><i class="bi bi-download"></i> تصدير CSV</button>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead><tr><th>الوجبة</th><th>المطعم</th><th>السعر</th><th>الكمية</th><th>ينتهي العرض</th><th>الحالة</th><th>البلاغات</th><th>الإجراء</th></tr></thead>
+                    <tbody id="mealsTable"><tr><td colspan="8" class="empty-state">جاري تحميل الوجبات...</td></tr></tbody>
+                </table>
+            </div>
+        </section>
+
+        <!-- الطلبات والحجوزات -->
+        <section class="tab-pane fade admin-card" id="tabOrders">
+            <div class="toolbar">
+                <input type="search" id="orderSearch" class="form-control form-control-sm search" placeholder="ابحث برقم الطلب أو العميل أو المطعم">
+                <select id="orderStatus" class="form-select form-select-sm w-auto">
+                    <option value="">كل المراحل</option>
+                    <option value="created">إنشاء الطلب</option><option value="confirmed">تأكيد المطعم</option><option value="preparing">تجهيز الوجبة</option>
+                    <option value="picked_up">الاستلام</option><option value="completed">مكتمل</option><option value="cancelled">ملغي</option><option value="disputed">نزاع</option>
+                </select>
+                <button id="exportOrders" class="btn btn-outline-secondary btn-sm ms-auto me-0"><i class="bi bi-download"></i> تصدير CSV</button>
+            </div>
+            <div class="pipeline" id="orderPipeline"></div>
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead><tr><th>رقم الطلب</th><th>الوجبة</th><th>المطعم</th><th>العميل / الجمعية</th><th>المبلغ</th><th>المرحلة</th><th>التاريخ</th><th>الإجراء</th></tr></thead>
+                    <tbody id="ordersTable"><tr><td colspan="8" class="empty-state">جاري تحميل الطلبات...</td></tr></tbody>
                 </table>
             </div>
         </section>
@@ -148,6 +193,17 @@
             <div class="modal-body" id="editFields"></div>
             <div class="modal-footer"><button type="button" class="btn btn-light" data-bs-dismiss="modal">إلغاء</button><button type="submit" class="btn btn-success"><i class="bi bi-check-lg"></i> حفظ التعديلات</button></div>
         </form>
+    </div>
+</div>
+
+<!-- نافذة التفاصيل (ملف المستخدم / تفاصيل الطلب / مراجعة بلاغات عرض) -->
+<div class="modal fade" id="viewModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header"><h5 class="modal-title fw-bold" id="viewTitle"></h5><button type="button" class="btn-close ms-0 me-auto" data-bs-dismiss="modal" aria-label="إغلاق"></button></div>
+            <div class="modal-body" id="viewBody"></div>
+            <div class="modal-footer" id="viewFooter"></div>
+        </div>
     </div>
 </div>
 
