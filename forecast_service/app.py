@@ -1,6 +1,7 @@
 import gc
 import logging
 import os
+import ssl
 from datetime import date, timedelta
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -38,6 +39,26 @@ class ForecastRequest(BaseModel):
     safety_factor: float = Field(default=0.10, ge=0.0, le=2.0)
 
 
+def _build_ssl_context() -> ssl.SSLContext:
+    ssl_ca = os.getenv("DB_SSL_CA", "").strip()
+    if ssl_ca:
+        ctx = ssl.create_default_context(cafile=ssl_ca)
+    else:
+        ctx = ssl.create_default_context()
+        default_ca = "/etc/ssl/certs/ca-certificates.crt"
+        if os.path.exists(default_ca):
+            ctx.load_verify_locations(cafile=default_ca)
+
+    ssl_verify = os.getenv("DB_SSL_VERIFY", "true").lower() in ("1", "true", "yes")
+    if ssl_verify:
+        ctx.check_hostname = True
+        ctx.verify_mode = ssl.CERT_REQUIRED
+    else:
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+    return ctx
+
+
 def get_db_connection():
     host = os.getenv("DB_HOST", "localhost")
     port = int(os.getenv("DB_PORT", "3306"))
@@ -55,12 +76,7 @@ def get_db_connection():
     }
 
     if not ssl_disabled and host not in ("localhost", "127.0.0.1"):
-        ssl_ca = os.getenv("DB_SSL_CA", "").strip()
-        if ssl_ca:
-            connect_kwargs["ssl"] = {"ca": ssl_ca}
-        else:
-            # تفعيل TLS مع TiDB Cloud بدون الاعتماد على C-extension الخاص بـ mysql-connector
-            connect_kwargs["ssl"] = {}
+        connect_kwargs["ssl"] = _build_ssl_context()
 
     return pymysql.connect(**connect_kwargs)
 
