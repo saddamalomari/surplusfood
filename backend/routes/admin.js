@@ -205,4 +205,87 @@ router.delete('/meals/:id', async (req, res) => {
     }
 });
 
+// 11. ملف المستخدم
+router.get('/users/:id/details', async (req, res) => {
+    try {
+        const id = req.params.id;
+        const [[user]] = await db.query(
+            `SELECT user_id, full_name, email, phone, role, is_verified, is_active, created_at
+             FROM users WHERE user_id = ?`, [id]);
+        if (!user) return res.status(404).json({ error: 'المستخدم غير موجود' });
+
+        let profile = {}, orders = [], reviews = [], reports = [];
+
+        if (user.role === 'restaurant') {
+            const [[r]] = await db.query('SELECT restaurant_id, business_name, address FROM restaurants WHERE user_id = ?', [id]);
+            if (r) {
+                profile = r;
+                [orders] = await db.query(
+                    `SELECT x.reservation_id AS order_id, x.status, x.reserved_at AS created_at, m.title AS meal_name,
+                            u.full_name AS customer_name, m.discounted_price * x.quantity AS total_price
+                     FROM reservations x
+                     JOIN meals m ON x.meal_id = m.meal_id
+                     JOIN users u ON x.consumer_id = u.user_id
+                     WHERE m.restaurant_id = ? ORDER BY x.reserved_at DESC LIMIT 100`, [r.restaurant_id]);
+                const [rows] = await db.query('SELECT * FROM ratings_reports WHERE restaurant_id = ?', [r.restaurant_id]);
+                reviews = rows.filter(x => !x.is_report);
+                reports = rows.filter(x => x.is_report);
+            }
+        } else if (user.role === 'consumer') {
+            [orders] = await db.query(
+                `SELECT x.reservation_id AS order_id, x.status, x.reserved_at AS created_at, m.title AS meal_name,
+                        r.business_name AS restaurant_name, m.discounted_price * x.quantity AS total_price
+                 FROM reservations x
+                 JOIN meals m ON x.meal_id = m.meal_id
+                 JOIN restaurants r ON m.restaurant_id = r.restaurant_id
+                 WHERE x.consumer_id = ? ORDER BY x.reserved_at DESC LIMIT 100`, [id]);
+        } else if (user.role === 'charity') {
+            const [[c]] = await db.query('SELECT charity_id, charity_name, license_number FROM charities WHERE user_id = ?', [id]);
+            if (c) {
+                profile = c;
+                [orders] = await db.query(
+                    `SELECT d.donation_id AS order_id, d.status, m.title AS meal_name, r.business_name AS restaurant_name
+                     FROM donations d
+                     JOIN meals m ON d.meal_id = m.meal_id
+                     JOIN restaurants r ON m.restaurant_id = r.restaurant_id
+                     WHERE d.charity_id = ? ORDER BY d.donation_id DESC LIMIT 100`, [c.charity_id]);
+            }
+        }
+
+        const stage = { reserved: 'created', claimed: 'created' };
+        orders = orders.map(o => ({ ...o, status: stage[o.status] || o.status }));
+        res.json({ user, profile, orders, reviews, reports, violations: [], actions: [] });
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: 'تعذر جلب ملف المستخدم' });
+    }
+});
+
+// 12. تعديل بيانات مستخدم (الحقل الفارغ لا يمسح القيمة المحفوظة)
+router.put('/users/:id', async (req, res) => {
+    const b = req.body;
+    const keep = v => (typeof v === 'string' && v.trim() ? v.trim() : null);
+    try {
+        const [result] = await db.query(
+            `UPDATE users SET full_name = COALESCE(?, full_name), email = COALESCE(?, email),
+                    phone = COALESCE(?, phone), is_verified = COALESCE(?, is_verified)
+             WHERE user_id = ?`,
+            [keep(b.full_name), keep(b.email), keep(b.phone),
+             typeof b.is_verified === 'boolean' ? b.is_verified : null, req.params.id]);
+        if (result.affectedRows === 0) return res.status(404).json({ error: 'المستخدم غير موجود' });
+
+        await db.query(
+            'UPDATE restaurants SET business_name = COALESCE(?, business_name), address = COALESCE(?, address) WHERE user_id = ?',
+            [keep(b.business_name), keep(b.address), req.params.id]);
+        await db.query(
+            'UPDATE charities SET charity_name = COALESCE(?, charity_name), license_number = COALESCE(?, license_number) WHERE user_id = ?',
+            [keep(b.charity_name), keep(b.license_number), req.params.id]);
+        res.json({ message: 'تم حفظ التعديلات' });
+    } catch (err) {
+        console.error(err);
+        if (err.code === 'ER_DUP_ENTRY') return res.status(409).json({ error: 'البريد مستخدم لحساب آخر' });
+        res.status(500).json({ error: 'تعذر حفظ التعديلات' });
+    }
+});
+
 module.exports = router;
