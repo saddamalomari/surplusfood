@@ -143,15 +143,16 @@ def generate_forecast(req: ForecastRequest):
         materials = {row["material_id"]: row for row in cursor.fetchall()}
 
         # ربط الوصفات بالمزوّد عبر provider_id (إذا لم يكن العمود موجوداً في جدولك، أضفه أو اربط حسب meal_key للمزوّد)
-        cursor.execute(
-            """
-            SELECT meal_key, material_id, quantity_per_unit
-            FROM recipes
-            WHERE provider_id = %s
-            """,
-            (req.provider_id,),
-        )
-        recipe_rows = cursor.fetchall()
+  cursor.execute(
+    """
+    SELECT r.meal_key, r.material_id, r.quantity_per_unit
+    FROM recipes r
+    INNER JOIN raw_materials m ON r.material_id = m.material_id
+    WHERE m.provider_id = %s
+    """,
+    (req.provider_id,),
+)
+recipe_rows = cursor.fetchall()
 
         needed_raw_qty: dict[int, float] = {mid: 0.0 for mid in materials}
         meal_forecasts = []
