@@ -1,148 +1,459 @@
+
 const express = require('express');
 const router = express.Router();
 const db = require('../config/db');
 
-const AI_SERVICE_URL = (
-    process.env.AI_SERVICE_URL || 'https://surplusfood-qcr7.onrender.com'
-).replace(/\/+$/, '');
+const AI_SERVICE_URL = (process.env.AI_SERVICE_URL || '')
+    .trim()
+    .replace(/\/+$/, '');
 
-const AI_SERVICE_TIMEOUT_MS = Number(process.env.AI_SERVICE_TIMEOUT_MS || 90000);
+const MAX_QUANTITY = 1000000;
 
-// 1. تسجيل مبيعات يومية وخصم المواد الخام تلقائياً حسب الوصفة (recipe)
+// --------------------------------------------------
+// Shared validation helpers
+// --------------------------------------------------
+
+function isPositiveInteger(value) {
+    const number = Number(value);
+    return Number.isSafeInteger(number) && number > 0;
+}
+
+function isNonNegativeNumber(value) {
+    if (value === null || value === undefined || value === '') {
+        return false;
+    }
+
+    const number = Number(value);
+    return Number.isFinite(number) && number >= 0;
+}
+
+function isPositiveNumber(value) {
+    if (value === null || value === undefined || value === '') {
+        return false;
+    }
+
+    const number = Number(value);
+    return Number.isFinite(number) && number > 0;
+}
+
+function parseBoolean(value) {
+    if (value === true || value === 1 || value === '1') {
+        return true;
+    }
+
+    if (
+        value === false ||
+        value === 0 ||
+        value === '0' ||
+        value === null ||
+        value === undefined ||
+        value === ''
+    ) {
+        return false;
+    }
+
+    if (typeof value === 'string') {
+        const normalized = value.trim().toLowerCase();
+
+        if (normalized === 'true') return true;
+        if (normalized === 'false') return false;
+    }
+
+    return null;
+}
+
+function isValidDate(value) {
+    if (typeof value !== 'string' || !value.trim()) {
+        return false;
+    }
+
+    const date = new Date(value);
+    return !Number.isNaN(date.getTime());
+}
+
+function isValidSqlDate(value) {
+    if (typeof value !== 'string') {
+        return false;
+    }
+
+    // Accept YYYY-MM-DD or a valid SQL datetime string.
+    const normalized = value.trim();
+
+    if (!/^\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}(?::\d{2})?)?$/.test(normalized)) {
+        return false;
+    }
+
+    const datePart = normalized.slice(0, 10);
+    const [year, month, day] = datePart.split('-').map(Number);
+
+    const date = new Date(Date.UTC(year, month - 1, day));
+
+    return (
+        date.getUTCFullYear() === year &&
+        date.getUTCMonth() === month - 1 &&
+        date.getUTCDate() === day
+    );
+}
+
+function sendServerError(res, label, error) {
+    console.error(`${label}:`, error);
+
+    return res.status(500).json({
+        error: 'حدث خطأ داخلي أثناء تنفيذ العملية. يرجى المحاولة لاحقاً.'
+    });
+}
+
+// --------------------------------------------------
+// 1. Record daily sales and deduct recipe materials
+// --------------------------------------------------
+
 router.post('/sales', async (req, res) => {
-    const { provider_id, meal_key, sale_date, prepared_qty = 0, sold_qty } = req.body;
+    const {
+        provider_id,
+        meal_key,
+        sale_date,
+        prepared_qty = 0,
+        sold_qty
+    } = req.body || {};
 
-    if (!provider_id || !meal_key || !sale_date || sold_qty === undefined) {
+    const providerId = Number(provider_id);
+    const preparedQty = Number(prepared_qty);
+    const soldQty = Number(sold_qty);
+
+    if (
+        !isPositiveInteger(providerId) ||
+        typeof meal_key !== 'string' ||
+        !meal_key.trim() ||
+        !isValidSqlDate(sale_date) ||
+        sold_qty === undefined ||
+        !Number.isSafeInteger(soldQty) ||
+        soldQty < 0 ||
+        soldQty > MAX_QUANTITY ||
+        !Number.isSafeInteger(preparedQty) ||
+        preparedQty < 0 ||
+        preparedQty > MAX_QUANTITY
+    ) {
         return res.status(400).json({
-            error: 'يرجى إرسال provider_id و meal_key و sale_date و sold_qty'
+            error: 'يرجى إدخال مزود ووجبة وتاريخ وكميات صحيحة.'
         });
     }
 
-    const conn = await db.getConnection();
+    if (soldQty > preparedQty && preparedQty > 0) {
+        return res.status(400).json({
+            error: 'الكمية المباعة لا يمكن أن تتجاوز الكمية المحضّرة.'
+        });
+    }
+
+    let conn;
+
     try {
+        conn = await db.getConnection();
         await conn.beginTransaction();
 
-        const parsedDate = new Date(sale_date);
-        if (Number.isNaN(parsedDate.getTime())) {
-            await conn.rollback();
-            return res.status(400).json({ error: 'صيغة التاريخ غير صحيحة' });
-        }
+        const normalizedMealKey = meal_key.trim().toLowerCase();
 
-        const dayOfWeek = parsedDate.getDay();
+        const [recipeItems] = await conn.query(
+            `SELECT
+                r.material_id,
+                r.quantity_per_unit,
+                m.current_stock,
+                m.name
+             FROM recipes r
+             INNER JOIN raw_materials m
+                ON m.material_id = r.material_id
+             WHERE r.meal_key = ?
+               AND m.provider_id = ?
+             FOR UPDATE`,
+            [normalizedMealKey, providerId]
+        );
+
+        // Verify every material has enough stock before deducting anything.
+        for (const item of recipeItems) {
+            const quantityPerUnit = Number(item.quantity_per_unit);
+            const currentStock = Number(item.current_stock);
+
+            if (
+                !Number.isFinite(quantityPerUnit) ||
+                quantityPerUnit < 0 ||
+                !Number.isFinite(currentStock) ||
+                currentStock < 0
+            ) {
+                await conn.rollback();
+
+                return res.status(400).json({
+                    error: 'توجد بيانات غير صحيحة في وصفة الوجبة أو مخزون المواد.'
+                });
+            }
+
+            const totalUsed = soldQty * quantityPerUnit;
+
+            if (totalUsed > currentStock) {
+                await conn.rollback();
+
+                return res.status(409).json({
+                    error: `المخزون غير كافٍ للمادة: ${item.name}`,
+                    material_id: item.material_id,
+                    available_stock: currentStock,
+                    required_stock: totalUsed
+                });
+            }
+        }
 
         await conn.query(
             `INSERT INTO daily_sales_history
-             (provider_id, meal_key, sale_date, day_of_week, prepared_qty, sold_qty)
-             VALUES (?, ?, ?, ?, ?, ?)`,
-            [provider_id, meal_key, sale_date, dayOfWeek, Number(prepared_qty) || 0, Number(sold_qty)]
-        );
-
-        const [recipeItems] = await conn.query(
-            `SELECT r.material_id, r.quantity_per_unit
-             FROM recipes r
-             INNER JOIN raw_materials m ON r.material_id = m.material_id
-             WHERE r.meal_key = ? AND m.provider_id = ?`,
-            [meal_key, provider_id]
+                (provider_id, meal_key, sale_date, day_of_week, prepared_qty, sold_qty)
+             VALUES (?, ?, ?, DAYOFWEEK(?), ?, ?)`,
+            [
+                providerId,
+                normalizedMealKey,
+                sale_date,
+                sale_date,
+                preparedQty,
+                soldQty
+            ]
         );
 
         for (const item of recipeItems) {
-            const totalUsed = Number(sold_qty) * Number(item.quantity_per_unit);
-            await conn.query(
+            const totalUsed =
+                soldQty * Number(item.quantity_per_unit);
+
+            if (totalUsed === 0) {
+                continue;
+            }
+
+            const [updateResult] = await conn.query(
                 `UPDATE raw_materials
-                 SET current_stock = GREATEST(0, current_stock - ?)
-                 WHERE material_id = ? AND provider_id = ?`,
-                [totalUsed, item.material_id, provider_id]
+                 SET current_stock = current_stock - ?,
+                     updated_at = NOW()
+                 WHERE material_id = ?
+                   AND provider_id = ?
+                   AND current_stock >= ?`,
+                [
+                    totalUsed,
+                    item.material_id,
+                    providerId,
+                    totalUsed
+                ]
             );
+
+            if (updateResult.affectedRows !== 1) {
+                throw new Error(
+                    `Stock update conflict for material ${item.material_id}`
+                );
+            }
         }
 
         await conn.commit();
+
         return res.status(201).json({
-            message: 'تم تسجيل المبيعات وتحديث رصيد المواد الخام بنجاح'
+            message: 'تم تسجيل المبيعات وتحديث رصيد المواد الخام بنجاح.',
+            materials_deducted: recipeItems.length
         });
-    } catch (err) {
-        await conn.rollback();
-        console.error('Error recording sales:', err);
-        return res.status(500).json({ error: err.message });
-    } finally {
-        conn.release();
-    }
-});
-
-// 2. تشغيل التنبؤ بالطلبات والمواد الخام لليوم التالي أو تاريخ محدد
-router.post('/generate', async (req, res) => {
-    const { provider_id, target_date, safety_factor = 0.1 } = req.body;
-
-    if (!provider_id) {
-        return res.status(400).json({ error: 'يرجى تحديد provider_id' });
-    }
-
-    try {
-        const response = await fetch(`${AI_SERVICE_URL}/api/forecast/generate`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                provider_id: Number(provider_id),
-                target_date: target_date || null,
-                safety_factor: Number(safety_factor)
-            }),
-            signal: AbortSignal.timeout(AI_SERVICE_TIMEOUT_MS)
-        });
-
-        const data = await response.json();
-        if (!response.ok) {
-            return res.status(response.status).json(data);
+    } catch (error) {
+        if (conn) {
+            try {
+                await conn.rollback();
+            } catch (rollbackError) {
+                console.error('Sales rollback failed:', rollbackError);
+            }
         }
 
-        return res.json(data);
-    } catch (err) {
-        console.error('AI service connection error:', err);
-        const isTimeout = err?.name === 'TimeoutError' || err?.name === 'AbortError';
-        return res.status(isTimeout ? 504 : 502).json({
-            error: isTimeout
-                ? 'انتهت مهلة انتظار خدمة التنبؤ (قد تكون في وضع الإقلاع على Render)'
-                : 'تعذر الاتصال بخدمة التنبؤ (Python AI Service)',
-            details: err.message
-        });
+        return sendServerError(res, 'Error recording sales', error);
+    } finally {
+        if (conn) {
+            conn.release();
+        }
     }
 });
 
-// 3. جلب قائمة الجمعيات الخيرية المتاحة
+// --------------------------------------------------
+// 2. Generate AI forecast
+// --------------------------------------------------
+
+router.post('/generate', async (req, res) => {
+    const {
+        provider_id,
+        target_date = null,
+        safety_factor = 0.1
+    } = req.body || {};
+
+    const providerId = Number(provider_id);
+    const safetyFactor = Number(safety_factor);
+
+    if (!isPositiveInteger(providerId)) {
+        return res.status(400).json({
+            error: 'يرجى تحديد معرّف مزود صالح.'
+        });
+    }
+
+    if (
+        !Number.isFinite(safetyFactor) ||
+        safetyFactor < 0 ||
+        safetyFactor > 1
+    ) {
+        return res.status(400).json({
+            error: 'قيمة safety_factor يجب أن تكون بين 0 و 1.'
+        });
+    }
+
+    if (target_date !== null && !isValidSqlDate(target_date)) {
+        return res.status(400).json({
+            error: 'تاريخ التنبؤ غير صالح. استخدم YYYY-MM-DD.'
+        });
+    }
+
+    if (!AI_SERVICE_URL) {
+        console.error('AI_SERVICE_URL is not configured.');
+
+        return res.status(503).json({
+            error: 'خدمة التنبؤ غير مهيأة حالياً. يرجى ضبط AI_SERVICE_URL في إعدادات الخادم.'
+        });
+    }
+
+    let response;
+
+    try {
+        response = await fetch(
+            `${AI_SERVICE_URL}/api/forecast/generate`,
+            {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Accept: 'application/json'
+                },
+                body: JSON.stringify({
+                    provider_id: providerId,
+                    target_date,
+                    safety_factor: safetyFactor
+                }),
+                signal: AbortSignal.timeout(25000)
+            }
+        );
+    } catch (error) {
+        console.error('AI service connection error:', error);
+
+        return res.status(502).json({
+            error: 'تعذر الاتصال بخدمة التنبؤ بالذكاء الاصطناعي.'
+        });
+    }
+
+    let data;
+
+    try {
+        const contentType = response.headers.get('content-type') || '';
+
+        if (contentType.includes('application/json')) {
+            data = await response.json();
+        } else {
+            const text = await response.text();
+            data = { message: text };
+        }
+    } catch (error) {
+        console.error('Invalid AI service response:', error);
+
+        return res.status(502).json({
+            error: 'استجابة خدمة التنبؤ غير صالحة.'
+        });
+    }
+
+    if (!response.ok) {
+        console.error(
+            'AI service returned an error:',
+            response.status,
+            data
+        );
+
+        return res.status(502).json({
+            error: 'فشلت خدمة التنبؤ في معالجة الطلب.',
+            service_status: response.status
+        });
+    }
+
+    return res.status(200).json(data);
+});
+
+// --------------------------------------------------
+// 3. Get available charities
+// --------------------------------------------------
+
 router.get('/charities', async (req, res) => {
     try {
         const [rows] = await db.query(
-            'SELECT charity_id, user_id, charity_name FROM charities ORDER BY charity_id ASC'
+            `SELECT charity_id, user_id, charity_name
+             FROM charities
+             ORDER BY charity_id ASC`
         );
-        return res.json({ charities: rows });
-    } catch (err) {
-        console.error('Error fetching charities:', err);
-        return res.status(500).json({ error: err.message });
+
+        return res.status(200).json({
+            charities: rows
+        });
+    } catch (error) {
+        return sendServerError(
+            res,
+            'Error fetching charities',
+            error
+        );
     }
 });
 
-// جلب التبرعات المخصصة لجمعية محددة
+// --------------------------------------------------
+// 4. Get donations assigned to a charity
+// --------------------------------------------------
+
 router.get('/charity-donations/:charityId', async (req, res) => {
-    const { charityId } = req.params;
+    const charityId = Number(req.params.charityId);
+
+    if (!isPositiveInteger(charityId)) {
+        return res.status(400).json({
+            error: 'معرّف الجمعية غير صالح.'
+        });
+    }
+
     try {
         const [rows] = await db.query(
-            `SELECT d.donation_id, d.meal_id, d.charity_id, d.quantity, d.created_at,
-                    c.charity_name,
-                    m.title, m.description, m.storage_method, m.allergens, m.pickup_deadline, m.status,
-                    m.restaurant_id
+            `SELECT
+                d.donation_id,
+                d.meal_id,
+                d.charity_id,
+                d.quantity,
+                d.created_at,
+                c.charity_name,
+                m.title,
+                m.description,
+                m.storage_method,
+                m.allergens,
+                m.pickup_deadline,
+                m.status,
+                m.restaurant_id
              FROM donations d
-             LEFT JOIN charities c ON d.charity_id = c.charity_id
-             INNER JOIN meals m ON d.meal_id = m.meal_id
+             LEFT JOIN charities c
+                ON d.charity_id = c.charity_id
+             INNER JOIN meals m
+                ON d.meal_id = m.meal_id
              WHERE d.charity_id = ?
              ORDER BY d.donation_id DESC`,
-            [Number(charityId)]
+            [charityId]
         );
-        return res.json({ donations: rows });
-    } catch (err) {
-        return res.json({ donations: [], note: err.message });
+
+        return res.status(200).json({
+            donations: rows
+        });
+    } catch (error) {
+        return sendServerError(
+            res,
+            'Error fetching charity donations',
+            error
+        );
     }
 });
 
-// 4. تحويل الفائض المتوقع إلى وجبة (تبرع مجاني عام / تخفيض بالسعر / مخصص لجمعية)
+// --------------------------------------------------
+// 5. Convert surplus into a meal
+// --------------------------------------------------
+
 router.post('/convert-surplus-to-meal', async (req, res) => {
+    const body = req.body || {};
+
     const {
         provider_id,
         restaurant_id,
@@ -152,102 +463,239 @@ router.post('/convert-surplus-to-meal', async (req, res) => {
         pickup_deadline,
         storage_method,
         allergens,
-        mode = 'donation', // 'donation' | 'discounted' | 'charity'
-        offer_type,
         charity_id = null,
         is_charity_exclusive = false,
-        original_price = 0.0,
-        discounted_price = 0.0
-    } = req.body;
+        original_price = 0,
+        discounted_price = 0
+    } = body;
 
-    const requestedId = Number(restaurant_id || provider_id);
-    const qtyToAdd = Number(quantity_available);
-    const effectiveMode = mode || offer_type || 'donation';
+    // Use nullish coalescing so the default mode does not override offer_type.
+    const effectiveMode =
+        body.mode ?? body.offer_type ?? 'donation';
 
-    if (!requestedId || !title || !Number.isFinite(qtyToAdd) || qtyToAdd <= 0) {
+    const requestedId = Number(restaurant_id ?? provider_id);
+    const quantityToAdd = Number(quantity_available);
+
+    if (
+        !isPositiveInteger(requestedId) ||
+        typeof title !== 'string' ||
+        !title.trim() ||
+        !Number.isSafeInteger(quantityToAdd) ||
+        quantityToAdd <= 0 ||
+        quantityToAdd > MAX_QUANTITY
+    ) {
         return res.status(400).json({
-            error: 'يرجى تحديد restaurant_id (أو provider_id) و title و quantity_available موجبة'
+            error: 'يرجى إدخال معرّف المطعم واسم الوجبة وكمية صحيحة.'
+        });
+    }
+
+    if (!['donation', 'discounted', 'charity'].includes(effectiveMode)) {
+        return res.status(400).json({
+            error: 'نوع العرض غير صالح.'
         });
     }
 
     const isDiscounted = effectiveMode === 'discounted';
-    const parsedCharityId = charity_id !== null && charity_id !== '' ? Number(charity_id) : null;
+
+    const originalPrice = Number(original_price);
+    const discountedPrice = Number(discounted_price);
+
+    if (
+        isDiscounted &&
+        (
+            !Number.isFinite(originalPrice) ||
+            !Number.isFinite(discountedPrice) ||
+            originalPrice <= 0 ||
+            discountedPrice <= 0 ||
+            discountedPrice >= originalPrice
+        )
+    ) {
+        return res.status(400).json({
+            error: 'يجب أن يكون السعران صحيحين، وأن يكون السعر المخفض أقل من السعر الأصلي.'
+        });
+    }
+
+    const parsedCharityId =
+        charity_id !== null && charity_id !== ''
+            ? Number(charity_id)
+            : null;
+
+    const charityExclusiveFlag = parseBoolean(is_charity_exclusive);
+
+    if (charityExclusiveFlag === null) {
+        return res.status(400).json({
+            error: 'قيمة تحديد التبرع الحصري للجمعية غير صالحة.'
+        });
+    }
+
     const isCharityExclusive =
         effectiveMode === 'charity' &&
-        Boolean(is_charity_exclusive || parsedCharityId) &&
-        Number.isInteger(parsedCharityId) &&
-        parsedCharityId > 0;
+        charityExclusiveFlag &&
+        isPositiveInteger(parsedCharityId);
 
-    if (effectiveMode === 'charity' && !isCharityExclusive) {
+    if (
+        effectiveMode === 'charity' &&
+        !isCharityExclusive
+    ) {
         return res.status(400).json({
-            error: 'يرجى اختيار جمعية صالحة عند تحويل الفائض إلى تبرع مخصص لجمعية'
+            error: 'يرجى اختيار جمعية صالحة للتبرع المخصص.'
         });
     }
 
-    const dbOfferType = isDiscounted ? 'discounted' : 'donation';
-    const finalOriginalPrice = isDiscounted ? Number(original_price) || 0.0 : 0.0;
-    const finalDiscountedPrice = isDiscounted ? Number(discounted_price) || 0.0 : 0.0;
-
-    if (isDiscounted && (finalOriginalPrice <= 0 || finalDiscountedPrice <= 0)) {
+    if (
+        effectiveMode === 'charity' &&
+        charity_id !== null &&
+        charity_id !== '' &&
+        !isPositiveInteger(parsedCharityId)
+    ) {
         return res.status(400).json({
-            error: 'يرجى إدخال السعر الأصلي والسعر بعد التخفيض بشكل صحيح'
+            error: 'معرّف الجمعية غير صالح.'
         });
     }
 
-    const defaultDeadlineDate = new Date(Date.now() + 6 * 60 * 60 * 1000);
-    const pad = (n) => String(n).padStart(2, '0');
-    const formattedDeadline =
-        pickup_deadline ||
-        `${defaultDeadlineDate.getFullYear()}-${pad(defaultDeadlineDate.getMonth() + 1)}-${pad(defaultDeadlineDate.getDate())} ${pad(defaultDeadlineDate.getHours())}:${pad(defaultDeadlineDate.getMinutes())}:${pad(defaultDeadlineDate.getSeconds())}`;
+    if (pickup_deadline && !isValidDate(pickup_deadline)) {
+        return res.status(400).json({
+            error: 'موعد الاستلام غير صالح.'
+        });
+    }
+
+    const dbOfferType = isDiscounted
+        ? 'discounted'
+        : 'donation';
+
+    const finalOriginalPrice = isDiscounted
+        ? originalPrice
+        : 0;
+
+    const finalDiscountedPrice = isDiscounted
+        ? discountedPrice
+        : 0;
+
+    const deadlineDate = pickup_deadline
+        ? new Date(pickup_deadline)
+        : new Date(Date.now() + 6 * 60 * 60 * 1000);
+
+    if (deadlineDate.getTime() <= Date.now()) {
+        return res.status(400).json({
+            error: 'موعد الاستلام يجب أن يكون في المستقبل.'
+        });
+    }
+
+    const formattedDeadline = deadlineDate
+        .toISOString()
+        .slice(0, 19)
+        .replace('T', ' ');
+
+    const finalTitle = title.trim();
 
     const finalDescription =
-        description ||
-        (isCharityExclusive
-            ? `فائض طعام مخصص للتبرع لصالح الجمعية رقم #${parsedCharityId}`
-            : isDiscounted
-            ? 'فائض طعام معروض بسعر مخفّض لتقليل الهدر الغذائي'
-            : 'فائض طعام صالح للاستهلاك تم تحويله للتبرع المجاني العام');
+        typeof description === 'string' && description.trim()
+            ? description.trim()
+            : isCharityExclusive
+                ? `فائض طعام مخصص للتبرع لصالح الجمعية رقم #${parsedCharityId}`
+                : isDiscounted
+                    ? 'فائض طعام معروض بسعر مخفّض لتقليل الهدر الغذائي'
+                    : 'فائض طعام صالح للاستهلاك تم تحويله للتبرع المجاني العام';
+
+    const finalStorageMethod =
+        typeof storage_method === 'string' && storage_method.trim()
+            ? storage_method.trim()
+            : 'حرارة الغرفة (مخبوزات)';
+
+    const finalAllergens =
+        typeof allergens === 'string' && allergens.trim()
+            ? allergens.trim()
+            : 'لا يوجد';
+
+    let conn;
 
     try {
-        const [restRows] = await db.query(
+        conn = await db.getConnection();
+        await conn.beginTransaction();
+
+        // Resolve restaurant by restaurant_id or user_id.
+        const [restaurantRows] = await conn.query(
             `SELECT restaurant_id
              FROM restaurants
-             WHERE restaurant_id = ? OR user_id = ?
-             ORDER BY CASE WHEN restaurant_id = ? THEN 0 ELSE 1 END
-             LIMIT 1`,
-            [requestedId, requestedId, requestedId]
+             WHERE restaurant_id = ?
+                OR user_id = ?
+             ORDER BY
+                CASE WHEN restaurant_id = ? THEN 0 ELSE 1 END
+             LIMIT 1
+             FOR UPDATE`,
+            [
+                requestedId,
+                requestedId,
+                requestedId
+            ]
         );
 
-        if (restRows.length === 0) {
+        if (restaurantRows.length === 0) {
+            await conn.rollback();
+
             return res.status(404).json({
-                error: 'لم يتم العثور على مطعم مرتبط بهذا المعرّف في جدول restaurants'
+                error: 'لم يتم العثور على مطعم مرتبط بهذا المعرّف.'
             });
         }
 
-        const restId = Number(restRows[0].restaurant_id);
+        const restaurantId = Number(
+            restaurantRows[0].restaurant_id
+        );
 
-        // لا ندمج إلا مع وجبة تطابق نفس حالة التخصيص لجمعية لتفادي تلويث تبرع عام بـ charity_id
-        const [existingMeals] = await db.query(
-            `SELECT m.meal_id, m.quantity_available
+        // Confirm charity exists before creating a charity donation.
+        if (isCharityExclusive) {
+            const [charityRows] = await conn.query(
+                `SELECT charity_id
+                 FROM charities
+                 WHERE charity_id = ?
+                 LIMIT 1`,
+                [parsedCharityId]
+            );
+
+            if (charityRows.length === 0) {
+                await conn.rollback();
+
+                return res.status(404).json({
+                    error: 'الجمعية المحددة غير موجودة.'
+                });
+            }
+        }
+
+        // Find a compatible active meal to merge with.
+        // Storage method and allergens are included to avoid merging
+        // meals with different food safety information.
+        const [existingMeals] = await conn.query(
+            `SELECT
+                m.meal_id,
+                m.quantity_available
              FROM meals m
-             LEFT JOIN donations d ON d.meal_id = m.meal_id
+             LEFT JOIN donations d
+                ON d.meal_id = m.meal_id
              WHERE m.restaurant_id = ?
                AND m.title = ?
                AND m.offer_type = ?
+               AND m.original_price = ?
                AND m.discounted_price = ?
+               AND m.storage_method = ?
+               AND m.allergens = ?
                AND m.status = 'active'
                AND m.pickup_deadline > NOW()
                AND (
-                   (? = 1 AND d.charity_id = ?)
-                   OR (? = 0 AND d.charity_id IS NULL)
+                    (? = 1 AND d.charity_id = ?)
+                    OR
+                    (? = 0 AND d.charity_id IS NULL)
                )
              ORDER BY m.meal_id DESC
-             LIMIT 1`,
+             LIMIT 1
+             FOR UPDATE`,
             [
-                restId,
-                title,
+                restaurantId,
+                finalTitle,
                 dbOfferType,
+                finalOriginalPrice,
                 finalDiscountedPrice,
+                finalStorageMethod,
+                finalAllergens,
                 isCharityExclusive ? 1 : 0,
                 parsedCharityId,
                 isCharityExclusive ? 0 : 1
@@ -256,240 +704,569 @@ router.post('/convert-surplus-to-meal', async (req, res) => {
 
         let targetMealId;
         let merged = false;
-        let finalQty = qtyToAdd;
+        let finalQuantity = quantityToAdd;
 
         if (existingMeals.length > 0) {
-            const existing = existingMeals[0];
-            finalQty = Number(existing.quantity_available) + qtyToAdd;
-            targetMealId = existing.meal_id;
+            const existingMeal = existingMeals[0];
+
+            const existingQuantity =
+                Number(existingMeal.quantity_available);
+
+            if (
+                !Number.isSafeInteger(existingQuantity) ||
+                existingQuantity < 0 ||
+                existingQuantity + quantityToAdd > MAX_QUANTITY
+            ) {
+                throw new Error('Invalid resulting meal quantity.');
+            }
+
+            finalQuantity = existingQuantity + quantityToAdd;
+            targetMealId = existingMeal.meal_id;
             merged = true;
 
-            await db.query(
+            await conn.query(
                 `UPDATE meals
                  SET quantity_available = ?,
                      pickup_deadline = ?,
                      description = ?
                  WHERE meal_id = ?`,
-                [finalQty, formattedDeadline, finalDescription, targetMealId]
+                [
+                    finalQuantity,
+                    formattedDeadline,
+                    finalDescription,
+                    targetMealId
+                ]
             );
 
             if (isCharityExclusive) {
-                await db.query(
+                const [donationUpdate] = await conn.query(
                     `UPDATE donations
                      SET quantity = quantity + ?
-                     WHERE meal_id = ? AND charity_id = ?`,
-                    [qtyToAdd, targetMealId, parsedCharityId]
+                     WHERE meal_id = ?
+                       AND charity_id = ?`,
+                    [
+                        quantityToAdd,
+                        targetMealId,
+                        parsedCharityId
+                    ]
                 );
+
+                if (donationUpdate.affectedRows === 0) {
+                    throw new Error(
+                        'The matching charity donation record was not found.'
+                    );
+                }
             }
         } else {
-            const [result] = await db.query(
+            const [insertResult] = await conn.query(
                 `INSERT INTO meals
-                 (restaurant_id, title, description, quantity_available, original_price, discounted_price, offer_type, prepared_at, storage_method, allergens, pickup_deadline, status)
+                    (
+                        restaurant_id,
+                        title,
+                        description,
+                        quantity_available,
+                        original_price,
+                        discounted_price,
+                        offer_type,
+                        prepared_at,
+                        storage_method,
+                        allergens,
+                        pickup_deadline,
+                        status
+                    )
                  VALUES (?, ?, ?, ?, ?, ?, ?, NOW(), ?, ?, ?, 'active')`,
                 [
-                    restId,
-                    title,
+                    restaurantId,
+                    finalTitle,
                     finalDescription,
-                    qtyToAdd,
+                    quantityToAdd,
                     finalOriginalPrice,
                     finalDiscountedPrice,
                     dbOfferType,
-                    storage_method || 'حرارة الغرفة (مخبوزات)',
-                    allergens || 'لا يوجد',
+                    finalStorageMethod,
+                    finalAllergens,
                     formattedDeadline
                 ]
             );
-            targetMealId = result.insertId;
+
+            targetMealId = insertResult.insertId;
 
             if (isCharityExclusive) {
-                await db.query(
-                    `INSERT INTO donations (meal_id, charity_id, quantity)
+                await conn.query(
+                    `INSERT INTO donations
+                        (meal_id, charity_id, quantity)
                      VALUES (?, ?, ?)`,
-                    [targetMealId, parsedCharityId, qtyToAdd]
+                    [
+                        targetMealId,
+                        parsedCharityId,
+                        quantityToAdd
+                    ]
                 );
             }
         }
 
+        await conn.commit();
+
         return res.status(merged ? 200 : 201).json({
             message: merged
-                ? 'تم دمج الفائض وتحديث الكمية المتاحة بنجاح'
-                : 'تم تحويل الفائض بنجاح',
+                ? 'تم دمج الفائض وتحديث الكمية المتاحة بنجاح.'
+                : 'تم تحويل الفائض بنجاح.',
             meal_id: targetMealId,
-            restaurant_id: restId,
-            quantity_available: finalQty,
-            mode: isCharityExclusive ? 'charity' : effectiveMode,
-            charity_id: isCharityExclusive ? parsedCharityId : null,
+            restaurant_id: restaurantId,
+            quantity_available: finalQuantity,
+            mode: isCharityExclusive
+                ? 'charity'
+                : effectiveMode,
+            charity_id: isCharityExclusive
+                ? parsedCharityId
+                : null,
             is_charity_exclusive: isCharityExclusive ? 1 : 0,
             merged
         });
-    } catch (err) {
-        console.error('Error converting surplus to meal:', err);
-        return res.status(500).json({ error: err.message });
+    } catch (error) {
+        if (conn) {
+            try {
+                await conn.rollback();
+            } catch (rollbackError) {
+                console.error(
+                    'Surplus conversion rollback failed:',
+                    rollbackError
+                );
+            }
+        }
+
+        return sendServerError(
+            res,
+            'Error converting surplus to meal',
+            error
+        );
+    } finally {
+        if (conn) {
+            conn.release();
+        }
     }
 });
 
-// جلب المواد الخام الخاصة بمزود معين
+// --------------------------------------------------
+// 6. Get raw materials for a provider
+// --------------------------------------------------
+
 router.get('/materials/:providerId', async (req, res) => {
-    const { providerId } = req.params;
+    const providerId = Number(req.params.providerId);
+
+    if (!isPositiveInteger(providerId)) {
+        return res.status(400).json({
+            error: 'معرّف المزود غير صالح.'
+        });
+    }
+
     try {
         const [rows] = await db.query(
-            `SELECT material_id, provider_id, name, name AS material_name, unit, current_stock, min_stock, expiry_date, updated_at
+            `SELECT
+                material_id,
+                provider_id,
+                name,
+                name AS material_name,
+                unit,
+                current_stock,
+                min_stock,
+                expiry_date,
+                updated_at
              FROM raw_materials
              WHERE provider_id = ?
              ORDER BY material_id ASC`,
-            [Number(providerId)]
+            [providerId]
         );
-        return res.json({ materials: rows });
-    } catch (err) {
-        console.error('Error fetching materials:', err);
-        return res.status(500).json({ error: err.message });
+
+        return res.status(200).json({
+            materials: rows
+        });
+    } catch (error) {
+        return sendServerError(
+            res,
+            'Error fetching materials',
+            error
+        );
     }
 });
 
-// إضافة مادة خام جديدة أو تزويد رصيد مادة موجودة
-router.post('/materials', async (req, res) => {
-    const { provider_id, material_name, name, unit = 'kg', current_stock = 0, min_stock = 0 } = req.body;
-    const matName = (material_name || name || '').trim();
+// --------------------------------------------------
+// 7. Add a raw material or increase existing stock
+// --------------------------------------------------
 
-    if (!provider_id || !matName) {
-        return res.status(400).json({ error: 'يرجى تحديد provider_id و اسم المادة الخام' });
+router.post('/materials', async (req, res) => {
+    const body = req.body || {};
+
+    const {
+        provider_id,
+        material_name,
+        name,
+        unit = 'kg',
+        current_stock = 0,
+        min_stock = 0
+    } = body;
+
+    const providerId = Number(provider_id);
+    const materialName =
+        typeof material_name === 'string'
+            ? material_name.trim()
+            : typeof name === 'string'
+                ? name.trim()
+                : '';
+
+    const stock = Number(current_stock);
+    const minimumStock = Number(min_stock);
+
+    if (
+        !isPositiveInteger(providerId) ||
+        !materialName ||
+        !isNonNegativeNumber(current_stock) ||
+        !isNonNegativeNumber(min_stock) ||
+        !Number.isFinite(stock) ||
+        !Number.isFinite(minimumStock) ||
+        stock > MAX_QUANTITY ||
+        minimumStock > MAX_QUANTITY ||
+        typeof unit !== 'string' ||
+        !unit.trim()
+    ) {
+        return res.status(400).json({
+            error: 'يرجى إدخال بيانات صحيحة للمادة الخام.'
+        });
     }
 
+    let conn;
+
     try {
-        const [existing] = await db.query(
+        conn = await db.getConnection();
+        await conn.beginTransaction();
+
+        const [existingRows] = await conn.query(
             `SELECT material_id, current_stock
              FROM raw_materials
-             WHERE provider_id = ? AND name = ?
-             LIMIT 1`,
-            [Number(provider_id), matName]
+             WHERE provider_id = ?
+               AND name = ?
+             LIMIT 1
+             FOR UPDATE`,
+            [
+                providerId,
+                materialName
+            ]
         );
 
-        if (existing.length > 0) {
-            const newStock = Number(existing[0].current_stock) + Number(current_stock || 0);
-            await db.query(
+        if (existingRows.length > 0) {
+            const existingStock =
+                Number(existingRows[0].current_stock);
+
+            const newStock = existingStock + stock;
+
+            if (
+                !Number.isFinite(newStock) ||
+                newStock > MAX_QUANTITY
+            ) {
+                await conn.rollback();
+
+                return res.status(400).json({
+                    error: 'رصيد المادة بعد الإضافة يتجاوز الحد المسموح.'
+                });
+            }
+
+            await conn.query(
                 `UPDATE raw_materials
-                 SET current_stock = ?, unit = ?, updated_at = NOW()
-                 WHERE material_id = ?`,
-                [newStock, unit, existing[0].material_id]
+                 SET current_stock = ?,
+                     min_stock = ?,
+                     unit = ?,
+                     updated_at = NOW()
+                 WHERE material_id = ?
+                   AND provider_id = ?`,
+                [
+                    newStock,
+                    minimumStock,
+                    unit.trim(),
+                    existingRows[0].material_id,
+                    providerId
+                ]
             );
-            return res.json({
-                message: 'تم تحديث رصيد المادة الخام بنجاح',
-                material_id: existing[0].material_id,
-                current_stock: newStock
+
+            await conn.commit();
+
+            return res.status(200).json({
+                message: 'تم تحديث رصيد المادة الخام بنجاح.',
+                material_id: existingRows[0].material_id,
+                current_stock: newStock,
+                min_stock: minimumStock
             });
         }
 
-        const [result] = await db.query(
-            `INSERT INTO raw_materials (provider_id, name, unit, current_stock, min_stock, updated_at)
+        const [insertResult] = await conn.query(
+            `INSERT INTO raw_materials
+                (
+                    provider_id,
+                    name,
+                    unit,
+                    current_stock,
+                    min_stock,
+                    updated_at
+                )
              VALUES (?, ?, ?, ?, ?, NOW())`,
-            [Number(provider_id), matName, unit, Number(current_stock || 0), Number(min_stock || 0)]
+            [
+                providerId,
+                materialName,
+                unit.trim(),
+                stock,
+                minimumStock
+            ]
         );
+
+        await conn.commit();
 
         return res.status(201).json({
-            message: 'تمت إضافة المادة الخام بنجاح',
-            material_id: result.insertId
+            message: 'تمت إضافة المادة الخام بنجاح.',
+            material_id: insertResult.insertId,
+            current_stock: stock,
+            min_stock: minimumStock
         });
-    } catch (err) {
-        console.error('Error saving material:', err);
-        return res.status(500).json({ error: err.message });
+    } catch (error) {
+        if (conn) {
+            try {
+                await conn.rollback();
+            } catch (rollbackError) {
+                console.error(
+                    'Material rollback failed:',
+                    rollbackError
+                );
+            }
+        }
+
+        return sendServerError(
+            res,
+            'Error saving material',
+            error
+        );
+    } finally {
+        if (conn) {
+            conn.release();
+        }
     }
 });
 
-// جلب الوصفات المرتبطة بمواد المزود
+// --------------------------------------------------
+// 8. Get recipes belonging to a provider
+// --------------------------------------------------
+
 router.get('/recipes/:providerId', async (req, res) => {
-    const { providerId } = req.params;
+    const providerId = Number(req.params.providerId);
+
+    if (!isPositiveInteger(providerId)) {
+        return res.status(400).json({
+            error: 'معرّف المزود غير صالح.'
+        });
+    }
+
     try {
         const [rows] = await db.query(
-            `SELECT r.recipe_id, r.meal_key, r.material_id, r.quantity_per_unit,
-                    m.name AS material_name, m.unit
+            `SELECT
+                r.recipe_id,
+                r.meal_key,
+                r.material_id,
+                r.quantity_per_unit,
+                m.name AS material_name,
+                m.unit
              FROM recipes r
-             INNER JOIN raw_materials m ON r.material_id = m.material_id
+             INNER JOIN raw_materials m
+                ON r.material_id = m.material_id
              WHERE m.provider_id = ?
              ORDER BY r.meal_key ASC, r.recipe_id ASC`,
-            [Number(providerId)]
+            [providerId]
         );
-        return res.json({ recipes: rows });
-    } catch (err) {
-        console.error('Error fetching recipes:', err);
-        return res.status(500).json({ error: err.message });
+
+        return res.status(200).json({
+            recipes: rows
+        });
+    } catch (error) {
+        return sendServerError(
+            res,
+            'Error fetching recipes',
+            error
+        );
     }
 });
 
-// إضافة أو تحديث مكون في وصفة وجبة
-router.post('/recipes', async (req, res) => {
-    const { provider_id, meal_key, material_id, quantity_per_unit } = req.body;
+// --------------------------------------------------
+// 9. Add or update a recipe component
+// --------------------------------------------------
 
-    if (!provider_id || !meal_key || !material_id || !quantity_per_unit || Number(quantity_per_unit) <= 0) {
+router.post('/recipes', async (req, res) => {
+    const body = req.body || {};
+
+    const {
+        provider_id,
+        meal_key,
+        material_id,
+        quantity_per_unit
+    } = body;
+
+    const providerId = Number(provider_id);
+    const materialId = Number(material_id);
+    const quantityPerUnit = Number(quantity_per_unit);
+
+    if (
+        !isPositiveInteger(providerId) ||
+        !isPositiveInteger(materialId) ||
+        typeof meal_key !== 'string' ||
+        !meal_key.trim() ||
+        !Number.isFinite(quantityPerUnit) ||
+        quantityPerUnit <= 0 ||
+        quantityPerUnit > MAX_QUANTITY
+    ) {
         return res.status(400).json({
-            error: 'يرجى تحديد المزود واسم الوجبة والمادة الخام والكمية المستهلكة للوجبة الواحدة'
+            error: 'يرجى تحديد المزود والوجبة والمادة وكمية صحيحة أكبر من صفر.'
         });
     }
 
-    try {
-        const normalizedMeal = meal_key.trim().toLowerCase();
-        const matId = Number(material_id);
-        const provId = Number(provider_id);
+    const normalizedMeal = meal_key.trim().toLowerCase();
 
-        // التحقق من أن المادة الخام تابعة للمزوّد المطلوب
-        const [materialRows] = await db.query(
-            'SELECT material_id FROM raw_materials WHERE material_id = ? AND provider_id = ? LIMIT 1',
-            [matId, provId]
+    let conn;
+
+    try {
+        conn = await db.getConnection();
+        await conn.beginTransaction();
+
+        // Ensure the material belongs to the specified provider.
+        const [materialRows] = await conn.query(
+            `SELECT material_id
+             FROM raw_materials
+             WHERE material_id = ?
+               AND provider_id = ?
+             LIMIT 1
+             FOR UPDATE`,
+            [
+                materialId,
+                providerId
+            ]
         );
 
         if (materialRows.length === 0) {
+            await conn.rollback();
+
             return res.status(404).json({
-                error: 'المادة الخام غير موجودة أو لا تتبع هذا المزود'
+                error: 'المادة الخام غير موجودة أو لا تتبع هذا المزود.'
             });
         }
 
-        // البحث عن وصفة موجودة لنفس المزود والوجبة والمادة الخام
-        const [existing] = await db.query(
+        const [existingRows] = await conn.query(
             `SELECT r.recipe_id
              FROM recipes r
-             INNER JOIN raw_materials m ON r.material_id = m.material_id
-             WHERE r.meal_key = ? AND r.material_id = ? AND m.provider_id = ?
-             LIMIT 1`,
-            [normalizedMeal, matId, provId]
+             INNER JOIN raw_materials m
+                ON r.material_id = m.material_id
+             WHERE r.meal_key = ?
+               AND r.material_id = ?
+               AND m.provider_id = ?
+             LIMIT 1
+             FOR UPDATE`,
+            [
+                normalizedMeal,
+                materialId,
+                providerId
+            ]
         );
 
-        if (existing.length > 0) {
-            await db.query(
-                'UPDATE recipes SET quantity_per_unit = ? WHERE recipe_id = ?',
-                [Number(quantity_per_unit), existing[0].recipe_id]
+        if (existingRows.length > 0) {
+            const recipeId = existingRows[0].recipe_id;
+
+            await conn.query(
+                `UPDATE recipes
+                 SET quantity_per_unit = ?
+                 WHERE recipe_id = ?`,
+                [
+                    quantityPerUnit,
+                    recipeId
+                ]
             );
-            return res.json({
-                message: 'تم تحديث كمية المكون في الوصفة بنجاح',
-                recipe_id: existing[0].recipe_id
+
+            await conn.commit();
+
+            return res.status(200).json({
+                message: 'تم تحديث كمية المكون في الوصفة بنجاح.',
+                recipe_id: recipeId
             });
         }
 
-        const [result] = await db.query(
-            'INSERT INTO recipes (meal_key, material_id, quantity_per_unit) VALUES (?, ?, ?)',
-            [normalizedMeal, matId, Number(quantity_per_unit)]
+        const [insertResult] = await conn.query(
+            `INSERT INTO recipes
+                (meal_key, material_id, quantity_per_unit)
+             VALUES (?, ?, ?)`,
+            [
+                normalizedMeal,
+                materialId,
+                quantityPerUnit
+            ]
         );
 
+        await conn.commit();
+
         return res.status(201).json({
-            message: 'تم ربط المكون بوصفة الوجبة بنجاح',
-            recipe_id: result.insertId
+            message: 'تم ربط المكون بوصفة الوجبة بنجاح.',
+            recipe_id: insertResult.insertId
         });
-    } catch (err) {
-        console.error('Error saving recipe:', err);
-        return res.status(500).json({ error: err.message });
+    } catch (error) {
+        if (conn) {
+            try {
+                await conn.rollback();
+            } catch (rollbackError) {
+                console.error(
+                    'Recipe rollback failed:',
+                    rollbackError
+                );
+            }
+        }
+
+        return sendServerError(
+            res,
+            'Error saving recipe',
+            error
+        );
+    } finally {
+        if (conn) {
+            conn.release();
+        }
     }
 });
 
-// 5. عرض التوقعات المحفوظة من قاعدة البيانات لتاريخ معين
+// --------------------------------------------------
+// 10. Get saved forecasts for a provider
+// --------------------------------------------------
+
 router.get('/:providerId', async (req, res) => {
-    const { providerId } = req.params;
+    const providerId = Number(req.params.providerId);
     const { targetDate } = req.query;
+
+    if (!isPositiveInteger(providerId)) {
+        return res.status(400).json({
+            error: 'معرّف المزود غير صالح.'
+        });
+    }
+
+    if (targetDate && !isValidSqlDate(targetDate)) {
+        return res.status(400).json({
+            error: 'تاريخ التوقع غير صالح.'
+        });
+    }
 
     try {
         let query = `
-            SELECT forecast_id, provider_id, target_date, meal_key,
-                   predicted_orders, recommended_purchase_qty, expected_surplus_qty, created_at
+            SELECT
+                forecast_id,
+                provider_id,
+                target_date,
+                meal_key,
+                predicted_orders,
+                recommended_purchase_qty,
+                expected_surplus_qty,
+                created_at
             FROM daily_forecasts
             WHERE provider_id = ?
         `;
+
         const params = [providerId];
 
         if (targetDate) {
@@ -497,13 +1274,21 @@ router.get('/:providerId', async (req, res) => {
             params.push(targetDate);
         }
 
-        query += ' ORDER BY target_date DESC, forecast_id DESC';
+        query += `
+            ORDER BY target_date DESC, forecast_id DESC
+        `;
 
         const [rows] = await db.query(query, params);
-        return res.json({ forecasts: rows });
-    } catch (err) {
-        console.error('Error fetching forecasts:', err);
-        return res.status(500).json({ error: err.message });
+
+        return res.status(200).json({
+            forecasts: rows
+        });
+    } catch (error) {
+        return sendServerError(
+            res,
+            'Error fetching forecasts',
+            error
+        );
     }
 });
 
