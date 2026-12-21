@@ -1,0 +1,43 @@
+
+{
+  "name": "منصة إدارة فائض الطعام والتنبؤ الذكي",
+  "short_name": "فائض الطعام",
+  "description": "نظام ذكي للتنبؤ بالمخزون وتقليل الهدر الغذائي وربط التبرعات بالجمعيات الخيرية",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#071426",
+  "theme_color": "#092B49",
+  "dir": "rtl",
+  "lang": "ar",
+
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ],
+
+  "screenshots": [
+{
+  "src": "./screenshots/desktop.png",
+  "sizes": "1896x844",
+  "type": "image/png",
+  "form_factor": "wide"
+},
+{
+  "src": "./screenshots/mobile.png",
+  "sizes": "503x713",
+  "type": "image/png",
+  "label": "واجهة المنصة على الهاتف"
+}
+  ]
+}

@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="color-scheme" content="light dark">
+    <title>لوحة المطعم | منصة فائض الطعام</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="restaurant.css">
+    <link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#092B49">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+    <script>
+        try { var t = JSON.parse(localStorage.getItem('restaurant.prefs') || '{}').theme; if (t) document.documentElement.dataset.theme = t; } catch (e) {}
+    </script>
+</head>
+<body>
+<a href="#main" class="skip-link">تخطي إلى المحتوى</a>
+
+<header class="topbar">
+    <a class="brand" href="index.html"><i class="bi bi-shop"></i> <span>لوحة تحكم المطعم <small>منصة فائض الطعام</small></span></a>
+    <span class="welcome" id="restaurantWelcome"></span>
+    <div class="top-actions">
+        <button id="themeToggle" type="button" class="icon-btn" aria-label="الوضع الليلي" title="الوضع الليلي"><i class="bi bi-circle-half"></i></button>
+        <a href="index.html" class="icon-btn" aria-label="الرئيسية" title="الرئيسية"><i class="bi bi-house"></i></a>
+        <button id="logoutBtn" type="button" class="btn btn-warn">خروج</button>
+    </div>
+</header>
+
+<main class="container" id="main">
+
+    <!-- إجراءات سريعة -->
+    <nav class="quick" aria-label="إجراءات سريعة">
+        <button type="button" class="quick-btn" data-action="open-forecast"><i class="bi bi-graph-up-arrow"></i><span><b>التنبؤ والمخزون</b><small>توقع الطلب وحوّل الفائض</small></span></button>
+        <button type="button" class="quick-btn" data-action="goto" data-target="addMealForm"><i class="bi bi-plus-circle"></i><span><b>نشر عرض جديد</b><small>قبل أن تهدر الوجبة</small></span></button>
+        <button type="button" class="quick-btn" data-action="goto" data-target="qrTokenInput"><i class="bi bi-qr-code-scan"></i><span><b>تأكيد تسليم</b><small>امسح الرمز أو أدخله</small></span></button>
+    </nav>
+
+    <section class="stats" aria-label="ملخص">
+        <div class="stat"><i class="bi bi-megaphone"></i><div><span class="stat-num" id="statActive">0</span><span class="stat-label">عروض فعّالة</span></div></div>
+        <div class="stat"><i class="bi bi-box-seam"></i><div><span class="stat-num" id="statQty">0</span><span class="stat-label">وجبات متاحة</span></div></div>
+        <div class="stat warn"><i class="bi bi-hourglass-split"></i><div><span class="stat-num" id="statSoon">0</span><span class="stat-label">تنتهي خلال ساعتين</span></div></div>
+    </section>
+
+    <!-- ملخص التنبؤ -->
+    <section class="card forecast-widget" id="forecastWidget" aria-labelledby="fwTitle">
+        <div class="card-head">
+            <h2 id="fwTitle"><i class="bi bi-graph-up-arrow"></i> ملخص التنبؤ</h2>
+            <span class="tag gray" id="fwDate" hidden></span>
+            <a href="forecast.html" class="btn btn-ghost" data-action="open-forecast">فتح شاشة التنبؤ الكاملة <i class="bi bi-arrow-left"></i></a>
+        </div>
+        <div id="fwBody"><div class="skeleton" style="min-height:70px"></div></div>
+    </section>
+
+    <div class="layout">
+        <div class="col">
+            <!-- تأكيد التسليم -->
+            <section class="card qr-card" aria-labelledby="qrTitle">
+                <div class="card-head">
+                    <h2 id="qrTitle" class="t-green"><i class="bi bi-qr-code-scan"></i> تأكيد تسليم الطلب</h2>
+                    <button type="button" id="toggleCameraBtn" class="btn btn-ghost"><i class="bi bi-camera-fill"></i> مسح بالكاميرا</button>
+                </div>
+                <p class="hint">امسح رمز QR بالكاميرا أو أدخل الكود يدوياً (<code>QR-RES-…</code> أو <code>QR-DON-…</code>).</p>
+                <div id="qrReaderContainer" hidden><div id="qrReader"></div></div>
+                <form id="verifyQrForm" class="inline-form">
+                    <input type="text" id="qrTokenInput" dir="ltr" class="mono" placeholder="QR-RES-88412A" autocomplete="off" required aria-label="كود الاستلام">
+                    <button type="submit" id="verifyQrBtn" class="btn btn-primary"><i class="bi bi-check2-circle"></i> تأكيد</button>
+                </form>
+                <div id="qrHistory" hidden>
+                    <div class="hint">آخر التسليمات:</div>
+                    <ul id="qrHistoryList" class="log"></ul>
+                </div>
+            </section>
+
+            <!-- نشر عرض -->
+            <section class="card" aria-labelledby="addTitle">
+                <h2 id="addTitle" class="t-green"><i class="bi bi-plus-circle-fill"></i> نشر عرض جديد</h2>
+                <form id="addMealForm" novalidate>
+                    <div class="field">
+                        <label for="title">اسم الوجبة</label>
+                        <input type="text" id="title" placeholder="مثال: وجبة شاورما عربي عائلي" required>
+                    </div>
+                    <div class="field">
+                        <label for="description">الوصف <small>(اختياري)</small></label>
+                        <textarea id="description" rows="2" placeholder="المكونات والحجم..."></textarea>
+                    </div>
+
+                    <div class="field">
+                        <label id="typeLabel">نوع العرض</label>
+                        <div class="type-grid" id="typeGrid" role="radiogroup" aria-labelledby="typeLabel">
+                            <input type="radio" class="sr" name="offer_type" id="t1" value="discounted" checked>
+                            <label class="type-opt" for="t1"><i class="bi bi-percent"></i>مخفّض</label>
+                            <input type="radio" class="sr" name="offer_type" id="t2" value="surprise_bag">
+                            <label class="type-opt" for="t2"><i class="bi bi-gift"></i>صندوق مفاجأة</label>
+                            <input type="radio" class="sr" name="offer_type" id="t3" value="free">
+                            <label class="type-opt" for="t3"><i class="bi bi-heart"></i>مجاني</label>
+                            <input type="radio" class="sr" name="offer_type" id="t4" value="donation">
+                            <label class="type-opt" for="t4"><i class="bi bi-building-heart"></i>تبرع لجمعية</label>
+                        </div>
+                        <small class="hint" id="typeHint"></small>
+                    </div>
+
+                    <div class="field">
+                        <label for="quantity_available">الكمية المتاحة</label>
+                        <div class="stepper">
+                            <button type="button" class="step" id="qtyMinus" aria-label="إنقاص">−</button>
+                            <input type="number" id="quantity_available" min="1" value="1" inputmode="numeric" required>
+                            <button type="button" class="step" id="qtyPlus" aria-label="زيادة">+</button>
+                        </div>
+                    </div>
+
+                    <div id="priceRow" class="two">
+                        <div class="field">
+                            <label for="original_price">السعر الأصلي (د.أ)</label>
+                            <input type="number" id="original_price" step="0.05" min="0" value="0" inputmode="decimal">
+                        </div>
+                        <div class="field">
+                            <label for="discounted_price">بعد الخصم (د.أ)</label>
+                            <input type="number" id="discounted_price" step="0.05" min="0" value="0" inputmode="decimal">
+                        </div>
+                        <div class="span2"><span id="discountBadge" class="tag" hidden></span></div>
+                    </div>
+
+                    <fieldset class="safety">
+                        <legend><i class="bi bi-shield-check"></i> سلامة الغذاء (إلزامية)</legend>
+                        <div class="two">
+                            <div class="field">
+                                <label for="prepared_at">وقت التحضير</label>
+                                <input type="datetime-local" id="prepared_at" required>
+                            </div>
+                            <div class="field">
+                                <label for="pickup_deadline">آخر موعد للاستلام</label>
+                                <input type="datetime-local" id="pickup_deadline" required>
+                            </div>
+                        </div>
+                        <div class="chips">
+                            <span class="hint">آخر استلام بعد:</span>
+                            <button type="button" class="chip" data-hours="1">ساعة</button>
+                            <button type="button" class="chip" data-hours="2">ساعتين</button>
+                            <button type="button" class="chip" data-hours="4">4 ساعات</button>
+                            <button type="button" class="chip" data-hours="eod">نهاية اليوم</button>
+                        </div>
+
+                        <div class="field">
+                            <label for="storage_method">طريقة التخزين</label>
+                            <input type="text" id="storage_method" placeholder="اختر من الأسفل أو اكتب" required>
+                            <div class="chips">
+                                <button type="button" class="chip" data-storage="حافظات حرارية 65°م">ساخن</button>
+                                <button type="button" class="chip" data-storage="مبرّد 4°م">مبرّد</button>
+                                <button type="button" class="chip" data-storage="حرارة الغرفة (مخبوزات)">حرارة الغرفة</button>
+                            </div>
+                        </div>
+
+                        <div class="field">
+                            <label id="allergenLabel">مسببات الحساسية</label>
+                            <div class="chips" id="allergenChips" role="group" aria-labelledby="allergenLabel">
+                                <input type="checkbox" class="sr" id="a1" value="غلوتين"><label class="chip" for="a1">غلوتين</label>
+                                <input type="checkbox" class="sr" id="a2" value="ألبان"><label class="chip" for="a2">ألبان</label>
+                                <input type="checkbox" class="sr" id="a3" value="مكسرات"><label class="chip" for="a3">مكسرات</label>
+                                <input type="checkbox" class="sr" id="a4" value="بيض"><label class="chip" for="a4">بيض</label>
+                                <input type="checkbox" class="sr" id="a5" value="سمسم"><label class="chip" for="a5">سمسم</label>
+                                <input type="checkbox" class="sr" id="a6" value="مأكولات بحرية"><label class="chip" for="a6">بحرية</label>
+                            </div>
+                            <small class="hint">إن لم تحدد شيئاً سيُكتب «لا يوجد».</small>
+                        </div>
+                    </fieldset>
+
+                    <div class="preview" aria-live="polite">
+                        <div class="hint">معاينة كما سيراها الزبون</div>
+                        <div class="pv-card" id="preview"></div>
+                    </div>
+
+                    <p class="modal-error" id="formError" role="alert" hidden></p>
+                    <button type="submit" class="btn btn-primary block" id="submitBtn"><i class="bi bi-send-check"></i> نشر العرض</button>
+                </form>
+            </section>
+        </div>
+
+        <!-- العروض -->
+        <div class="col">
+            <section class="card" aria-labelledby="offersTitle">
+                <div class="card-head">
+                    <h2 id="offersTitle"><i class="bi bi-list-ul t-green"></i> عروضي</h2>
+                    <button id="refreshBtn" class="btn btn-ghost" type="button"><i class="bi bi-arrow-clockwise"></i> تحديث</button>
+                </div>
+                <div class="toolbar">
+                    <div class="segmented" id="statusFilter" role="group" aria-label="تصفية العروض">
+                        <button type="button" class="seg active" data-f="all">الكل</button>
+                        <button type="button" class="seg" data-f="active">فعّال</button>
+                        <button type="button" class="seg" data-f="soon">ينتهي قريباً</button>
+                        <button type="button" class="seg" data-f="expired">منتهي</button>
+                    </div>
+                    <input type="search" id="searchInput" placeholder="ابحث باسم الوجبة..." aria-label="بحث">
+                </div>
+                <div class="table-wrap">
+                    <table>
+                        <thead><tr><th>الوجبة</th><th>الحالة</th><th>الكمية</th><th>السعر</th><th>آخر استلام</th><th><span class="sr-only">إجراءات</span></th></tr></thead>
+                        <tbody id="myMealsTable"><tr><td colspan="6" class="empty-cell">جاري التحميل...</td></tr></tbody>
+                    </table>
+                </div>
+            </section>
+        </div>
+    </div>
+</main>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<dialog id="confirmDialog" aria-labelledby="confirmText">
+    <div class="modal-form">
+        <h3 id="confirmText"></h3>
+        <div class="modal-actions">
+            <button type="button" id="confirmYes" class="btn btn-danger">نعم، تأكيد</button>
+            <button type="button" id="confirmNo" class="btn btn-secondary">تراجع</button>
+        </div>
+    </div>
+</dialog>
+
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script src="api.js"></script>
+<script src="restaurant.js"></script>
+</body>
+</html>

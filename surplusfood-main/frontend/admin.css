@@ -1,0 +1,103 @@
+:root {
+    --ink: #0f2e2a;
+    --leaf: #1f7a5c;
+    --leaf-soft: #e3f1ea;
+    --saffron: #e9a23b;
+    --paper: #f4f6f1;
+    --card: #ffffff;
+    --line: #e2e7df;
+    --muted: #66766f;
+    --danger: #c4412f;
+    --radius: 12px;
+}
+
+body {
+    font-family: 'Cairo', sans-serif;
+    background: var(--paper);
+    color: var(--ink);
+}
+
+:focus-visible { outline: 3px solid var(--saffron); outline-offset: 2px; }
+
+/* الشريط العلوي */
+.admin-nav { background: var(--ink); border-bottom: 3px solid var(--saffron); }
+.admin-nav .navbar-brand { letter-spacing: 0; }
+.updated-at { color: #a9c4bb; font-size: .78rem; }
+
+/* رأس الصفحة */
+.page-head h1 { font-size: 1.45rem; font-weight: 700; margin: 0; }
+.page-head p { color: var(--muted); margin: 0; font-size: .9rem; }
+
+/* بطاقات الإحصاءات: شريط ملون جانبي بدل تدرجات */
+.stat-card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-inline-start: 5px solid var(--leaf);
+    border-radius: var(--radius);
+    padding: 1rem 1.1rem;
+    height: 100%;
+}
+.stat-card.tone-warn { border-inline-start-color: var(--saffron); }
+.stat-card.tone-danger { border-inline-start-color: var(--danger); }
+.stat-card.tone-blue { border-inline-start-color: #2f6db5; }
+.stat-card.tone-grey { border-inline-start-color: #8a9690; }
+.stat-top { display: flex; justify-content: space-between; align-items: center; color: var(--muted); font-size: .82rem; }
+.stat-top i { font-size: 1.15rem; color: var(--ink); opacity: .75; }
+.stat-value { font-size: 1.9rem; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; }
+
+/* توزيع المستخدمين */
+.dist-bar { display: flex; height: 12px; border-radius: 99px; overflow: hidden; background: var(--line); }
+.dist-bar span { display: block; height: 100%; }
+.dist-legend { display: flex; flex-wrap: wrap; gap: .4rem 1.1rem; font-size: .82rem; color: var(--muted); }
+.dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-inline-end: .35rem; }
+
+/* الأقسام */
+.admin-card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); }
+.admin-card .card-head {
+    display: flex; flex-wrap: wrap; gap: .75rem; justify-content: space-between; align-items: center;
+    padding: 1rem 1.25rem; border-bottom: 1px solid var(--line);
+}
+.card-head h2 { font-size: 1.05rem; font-weight: 700; margin: 0; display: flex; align-items: center; gap: .5rem; }
+.count-pill { background: var(--leaf-soft); color: var(--leaf); border-radius: 99px; padding: .05rem .6rem; font-size: .8rem; }
+.count-pill.warn { background: #fdf0d8; color: #8a5a07; }
+.count-pill.danger { background: #f9e1dd; color: var(--danger); }
+
+.table { margin: 0; }
+.table thead th {
+    background: #f8faf6; color: var(--muted); font-size: .8rem; font-weight: 600;
+    white-space: nowrap; position: sticky; top: 0; z-index: 1;
+}
+.table td { font-size: .9rem; }
+.table-wrap { max-height: 520px; overflow: auto; }
+.cell-note { max-width: 320px; overflow-wrap: anywhere; }
+
+.empty-state { text-align: center; color: var(--muted); padding: 2.2rem 1rem; }
+.empty-state i { font-size: 1.8rem; display: block; margin-bottom: .4rem; color: var(--leaf); }
+
+.btn-leaf { background: var(--leaf); color: #fff; border: 0; }
+.btn-leaf:hover { background: #17644a; color: #fff; }
+
+.points { font-weight: 700; font-variant-numeric: tabular-nums; }
+.points.ok { color: var(--leaf); }
+.points.mid { color: #b57a10; }
+.points.low { color: var(--danger); }
+
+/* إشعارات */
+.toast-stack { position: fixed; top: 1rem; inset-inline-start: 1rem; z-index: 2000; display: grid; gap: .5rem; width: min(360px, calc(100vw - 2rem)); }
+.toast-lite {
+    background: var(--ink); color: #fff; border-radius: 10px; padding: .75rem 1rem; font-size: .9rem;
+    border-inline-start: 5px solid var(--leaf); animation: toast-in .2s ease-out;
+}
+.toast-lite.danger { border-inline-start-color: var(--danger); }
+.toast-lite.warning { border-inline-start-color: var(--saffron); }
+@keyframes toast-in { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
+
+@media (max-width: 575px) {
+    .stat-value { font-size: 1.5rem; }
+    .cell-note { max-width: 200px; }
+}
+@media (prefers-reduced-motion: reduce) { .toast-lite { animation: none; } }
+
+.spin { display: inline-block; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } }

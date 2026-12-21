@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>منصة إدارة فائض الطعام</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.rtl.min.css">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700&family=Reem+Kufi:wght@500;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="index.css">
+    <link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#092B49">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+</head>
+<body>
+
+<header class="site-header">
+    <div class="container d-flex align-items-center justify-content-between gap-3 flex-wrap">
+        <a class="brand-logo" href="index.html" aria-label="منصة فائض الطعام">
+            <svg viewBox="0 0 48 48" width="38" height="38" aria-hidden="true">
+                <circle cx="24" cy="24" r="22" fill="none" stroke="currentColor" stroke-width="1.5"/>
+                <circle cx="24" cy="24" r="14" fill="none" stroke="currentColor" stroke-width="1.5"/>
+                <circle cx="24" cy="24" r="5" fill="currentColor"/>
+            </svg>
+            <span>فائض الطعام</span>
+        </a>
+       <div class="d-flex align-items-center gap-2 flex-wrap" id="navActions">
+    <button id="installAppBtn"
+            class="btn btn-warning fw-bold"
+            style="display:none">
+        <i class="bi bi-download"></i>
+        تثبيت التطبيق
+    </button>
+</div>
+    </div>
+</header>
+
+<section class="hero">
+    <div class="container">
+        <span class="hero-pill"><span class="pulse-dot" aria-hidden="true"></span><span id="offerCount">جاري تحميل العروض...</span></span>
+        <h1 class="hero-title">أنقذ الطعام، ووفّر المال، وساهم في الخير</h1>
+        <p class="hero-sub">احجز وجبات طازجة من المطاعم والمخابز القريبة قبل انتهاء اليوم بأسعار مخفضة أو مجاناً.</p>
+    </div>
+</section>
+
+<main class="container pb-5">
+    <!-- شريط البحث والفلترة -->
+    <div class="filter-bar">
+        <div class="row g-2 align-items-center">
+            <div class="col-md-5">
+                <label for="searchInput" class="visually-hidden">بحث</label>
+                <div class="search-wrap">
+                    <i class="bi bi-search" aria-hidden="true"></i>
+                    <input type="search" id="searchInput" class="form-control" placeholder="ابحث باسم الوجبة أو المطعم...">
+                </div>
+            </div>
+            <div class="col-md-5">
+                <label for="offerTypeFilter" class="visually-hidden">نوع العرض</label>
+                <select id="offerTypeFilter" class="form-select">
+                    <option value="all">جميع أنواع العروض</option>
+                    <option value="discounted">وجبات مخفضة</option>
+                    <option value="surprise_bag">صندوق مفاجأة (Surprise Bag)</option>
+                    <option value="free">عروض مجانية</option>
+                    <option value="donation">تبرعات للجمعيات الخيرية</option>
+                </select>
+            </div>
+            <div class="col-md-2">
+                <button id="filterBtn" class="btn btn-success w-100 fw-bold">
+                    <i class="bi bi-search"></i> بحث
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- شبكة عرض الوجبات -->
+    <div id="mealsGrid" class="row g-4" aria-live="polite">
+        <div class="col-12 text-center py-5 text-muted">جاري تحميل العروض المتاحة...</div>
+    </div>
+</main>
+
+<footer class="site-footer">
+    <div class="container">كل وجبة تُنقَذ اليوم تصل إلى من يحتاجها. منصة فائض الطعام.</div>
+</footer>
+
+<!-- نافذة تأكيد الحجز -->
+<div class="modal fade" id="reserveModal" tabindex="-1" aria-labelledby="reserveModalTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content reserve-modal">
+            <div class="modal-header border-0 pb-0">
+                <h2 class="modal-title" id="reserveModalTitle">تأكيد الحجز</h2>
+                <button type="button" class="btn-close ms-0 me-auto" data-bs-dismiss="modal" aria-label="إغلاق"></button>
+            </div>
+            <div class="modal-body">
+                <div id="modalAlert" class="alert alert-danger d-none" role="alert"></div>
+                <p class="modal-meal mb-1" id="modalMealTitle"></p>
+                <p class="modal-place" id="modalMealPlace"></p>
+
+                <label for="qtyInput" class="form-label">الكمية المطلوبة</label>
+                <div class="qty-stepper">
+                    <button type="button" id="qtyMinus" class="btn" aria-label="تقليل الكمية"><i class="bi bi-dash-lg"></i></button>
+                    <input type="number" id="qtyInput" class="form-control text-center" min="1" value="1" inputmode="numeric">
+                    <button type="button" id="qtyPlus" class="btn" aria-label="زيادة الكمية"><i class="bi bi-plus-lg"></i></button>
+                </div>
+                <div class="form-text" id="qtyHint"></div>
+
+                <div class="modal-total">
+                    <span>الإجمالي عند الاستلام</span>
+                    <strong id="modalTotal"></strong>
+                </div>
+            </div>
+            <div class="modal-footer border-0 pt-0">
+                <button type="button" class="btn btn-light" data-bs-dismiss="modal">إلغاء</button>
+                <button type="button" id="confirmReserveBtn" class="btn btn-success fw-bold px-4">
+                    <span class="spinner-border spinner-border-sm d-none" aria-hidden="true"></span>
+                    <span class="btn-label">تأكيد الحجز</span>
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- الإشعارات -->
+<div class="toast-container position-fixed bottom-0 start-0 p-3" id="toastBox"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script src="api.js"></script>
+<script src="index.js"></script>
+
+<script>
+let deferredInstallPrompt = null;
+
+const installBtn = document.getElementById("installAppBtn");
+
+// استقبال حدث إمكانية تثبيت التطبيق
+window.addEventListener("beforeinstallprompt", (event) => {
+    event.preventDefault();
+    deferredInstallPrompt = event;
+    installBtn.style.display = "inline-block";
+});
+
+// عند الضغط على زر التثبيت
+installBtn.addEventListener("click", async () => {
+    if (!deferredInstallPrompt) return;
+
+    deferredInstallPrompt.prompt();
+
+    const choice = await deferredInstallPrompt.userChoice;
+
+    if (choice.outcome === "accepted") {
+        installBtn.style.display = "none";
+    }
+
+    deferredInstallPrompt = null;
+});
+
+// إخفاء الزر بعد تثبيت التطبيق
+window.addEventListener("appinstalled", () => {
+    installBtn.style.display = "none";
+});
+</script>
+
+</body>
+</html>
