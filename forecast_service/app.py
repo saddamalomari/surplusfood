@@ -1,7 +1,9 @@
+import logging
 import os
 from datetime import date, timedelta
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
 import mysql.connector
 import pandas as pd
 from prophet import Prophet
@@ -9,38 +11,65 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("forecast_service")
+
 app = FastAPI(title="Meal & Raw Material Forecasting Service")
+
+allowed_origins_env = os.getenv(
+    "ALLOWED_ORIGINS",
+    "https://smartjo.online,http://localhost:3000,http://127.0.0.1:5500",
+)
+allowed_origins = [o.strip() for o in allowed_origins_env.split(",") if o.strip()]
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=allowed_origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 class ForecastRequest(BaseModel):
     provider_id: int
     target_date: str | None = None  # YYYY-MM-DD (الافتراضي: غداً)
-    safety_factor: float = 0.10      # هامش أمان افتراضي 10%
+    safety_factor: float = Field(default=0.10, ge=0.0, le=2.0)
 
 
 def get_db_connection():
-    return mysql.connector.connect(
-        host=os.getenv("DB_HOST", "localhost"),
-        port=int(os.getenv("DB_PORT", "3306")),
-        user=os.getenv("DB_USER", "root"),
-        password=os.getenv("DB_PASSWORD", ""),
-        database=os.getenv("DB_NAME", "surplus_food_db"),
-    )
+    ssl_disabled = os.getenv("DB_SSL_DISABLED", "false").lower() in ("1", "true", "yes")
+    connect_kwargs = {
+        "host": os.getenv("DB_HOST", "localhost"),
+        "port": int(os.getenv("DB_PORT", "3306")),
+        "user": os.getenv("DB_USER", "root"),
+        "password": os.getenv("DB_PASSWORD", ""),
+        "database": os.getenv("DB_NAME", "surplus_food_db"),
+        "connection_timeout": int(os.getenv("DB_CONNECT_TIMEOUT", "10")),
+    }
+    if not ssl_disabled and os.getenv("DB_HOST", "localhost") not in ("localhost", "127.0.0.1"):
+        ssl_ca = os.getenv("DB_SSL_CA")
+        if ssl_ca:
+            connect_kwargs["ssl_ca"] = ssl_ca
+            connect_kwargs["ssl_verify_cert"] = True
+        else:
+            connect_kwargs["ssl_disabled"] = False
+    return mysql.connector.connect(**connect_kwargs)
 
 
-def predict_meal_demand(df_meal: pd.DataFrame, target_dt: date) -> int:
+def predict_meal_demand(df_meal: pd.DataFrame, target_dt: date) -> float:
     """التنبؤ بطلبات الوجبة لليوم المستهدف عبر Prophet أو المتوسط المتحرك للبيانات القصيرة."""
     if df_meal.empty:
-        return 0
+        return 0.0
 
     df_clean = df_meal[["sale_date", "sold_qty"]].copy()
     df_clean["ds"] = pd.to_datetime(df_clean["sale_date"])
-    df_clean["y"] = df_clean["sold_qty"].astype(float)
+    df_clean["y"] = df_clean["sold_qty"].clip(lower=0).astype(float)
     df_clean = df_clean.groupby("ds", as_index=False)["y"].sum().sort_values("ds")
 
     if len(df_clean) < 14:
         avg_recent = df_clean.tail(7)["y"].mean()
-        return max(0, int(round(avg_recent)))
+        return max(0.0, float(avg_recent))
 
     model = Prophet(
         daily_seasonality=False,
@@ -52,7 +81,7 @@ def predict_meal_demand(df_meal: pd.DataFrame, target_dt: date) -> int:
     future_df = pd.DataFrame({"ds": [pd.to_datetime(target_dt)]})
     forecast_df = model.predict(future_df)
     yhat = float(forecast_df.iloc[0]["yhat"])
-    return max(0, int(round(yhat)))
+    return max(0.0, yhat)
 
 
 @app.get("/health")
@@ -77,14 +106,17 @@ def generate_forecast(req: ForecastRequest):
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
 
+        lookback_days = int(os.getenv("FORECAST_LOOKBACK_DAYS", "365"))
+        cutoff_date = target_dt - timedelta(days=lookback_days)
+
         cursor.execute(
             """
             SELECT meal_key, sale_date, prepared_qty, sold_qty
             FROM daily_sales_history
-            WHERE provider_id = %s
+            WHERE provider_id = %s AND sale_date >= %s
             ORDER BY sale_date ASC
             """,
-            (req.provider_id,),
+            (req.provider_id, str(cutoff_date)),
         )
         sales_rows = cursor.fetchall()
 
@@ -110,7 +142,15 @@ def generate_forecast(req: ForecastRequest):
         )
         materials = {row["material_id"]: row for row in cursor.fetchall()}
 
-        cursor.execute("SELECT meal_key, material_id, quantity_per_unit FROM recipes")
+        # ربط الوصفات بالمزوّد عبر provider_id (إذا لم يكن العمود موجوداً في جدولك، أضفه أو اربط حسب meal_key للمزوّد)
+        cursor.execute(
+            """
+            SELECT meal_key, material_id, quantity_per_unit
+            FROM recipes
+            WHERE provider_id = %s
+            """,
+            (req.provider_id,),
+        )
         recipe_rows = cursor.fetchall()
 
         needed_raw_qty: dict[int, float] = {mid: 0.0 for mid in materials}
@@ -118,7 +158,8 @@ def generate_forecast(req: ForecastRequest):
 
         for meal_key in unique_meals:
             meal_df = df_sales[df_sales["meal_key"] == meal_key]
-            predicted_orders = predict_meal_demand(meal_df, target_dt)
+            predicted_orders_raw = predict_meal_demand(meal_df, target_dt)
+            predicted_orders = int(round(predicted_orders_raw))
 
             recent_df = meal_df.tail(14)
             surplus_series = (recent_df["prepared_qty"] - recent_df["sold_qty"]).clip(lower=0)
@@ -135,18 +176,17 @@ def generate_forecast(req: ForecastRequest):
             for r in recipe_rows:
                 if r["meal_key"] == meal_key and r["material_id"] in needed_raw_qty:
                     needed_raw_qty[r["material_id"]] += (
-                        predicted_orders * float(r["quantity_per_unit"])
+                        predicted_orders_raw * float(r["quantity_per_unit"])
                     )
 
         raw_materials_to_buy = []
-        total_recommended_purchase = 0.0
 
         for mid, mat in materials.items():
             gross_needed = needed_raw_qty[mid] * (1.0 + float(req.safety_factor))
             current_stock = float(mat["current_stock"])
             min_stock = float(mat["min_stock"])
-            purchase_qty = max(0.0, round((gross_needed + min_stock) - current_stock, 3))
-            total_recommended_purchase += purchase_qty
+            target_stock = max(min_stock, gross_needed)
+            purchase_qty = max(0.0, round(target_stock - current_stock, 3))
 
             raw_materials_to_buy.append(
                 {
@@ -159,24 +199,23 @@ def generate_forecast(req: ForecastRequest):
                 }
             )
 
-        upsert_sql = """
+        # حفظ تنبؤات الوجبات دون تكرار إجمالي مشتريات المواد الخام في كل صف
+        upsert_forecast_sql = """
             INSERT INTO daily_forecasts
-                (provider_id, target_date, meal_key, predicted_orders, recommended_purchase_qty, expected_surplus_qty)
-            VALUES (%s, %s, %s, %s, %s, %s)
+                (provider_id, target_date, meal_key, predicted_orders, expected_surplus_qty)
+            VALUES (%s, %s, %s, %s, %s)
             ON DUPLICATE KEY UPDATE
                 predicted_orders = VALUES(predicted_orders),
-                recommended_purchase_qty = VALUES(recommended_purchase_qty),
                 expected_surplus_qty = VALUES(expected_surplus_qty)
         """
         for mf in meal_forecasts:
             cursor.execute(
-                upsert_sql,
+                upsert_forecast_sql,
                 (
                     req.provider_id,
                     str(target_dt),
                     mf["meal_key"],
                     mf["predicted_orders"],
-                    round(total_recommended_purchase, 3),
                     mf["expected_surplus_qty"],
                 ),
             )
@@ -192,8 +231,11 @@ def generate_forecast(req: ForecastRequest):
 
     except HTTPException:
         raise
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc))
+    except Exception:
+        if conn and conn.is_connected():
+            conn.rollback()
+        logger.exception("Failed to generate forecast for provider_id=%s", req.provider_id)
+        raise HTTPException(status_code=500, detail="حدث خطأ داخلي أثناء توليد التنبؤ")
     finally:
         if cursor:
             cursor.close()
