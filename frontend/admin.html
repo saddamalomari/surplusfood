@@ -9,20 +9,26 @@
     <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="admin.css">
     <link rel="manifest" href="manifest.json">
-<meta name="theme-color" content="#092B49">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<link rel="apple-touch-icon" href="icons/icon-192.png">
+    <meta name="theme-color" content="#092B49">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <link rel="apple-touch-icon" href="icons/icon-192.png">
 </head>
-<body class="bg-light">
+<body>
 
-<nav class="navbar navbar-expand-lg navbar-dark bg-dark shadow-sm">
-    <div class="container">
-        <a class="navbar-brand fw-bold" href="admin.html">
-            <i class="bi bi-shield-lock-fill text-warning me-1"></i> لوحة إدارة المنصة
+<nav class="navbar admin-nav navbar-dark sticky-top">
+    <div class="container d-flex flex-wrap gap-2">
+        <a class="navbar-brand fw-bold d-flex align-items-center gap-2" href="admin.html">
+            <span class="brand-mark"><i class="bi bi-shield-check"></i></span> لوحة إدارة المنصة
         </a>
         <div class="d-flex align-items-center gap-2">
             <span class="text-white small d-none d-md-inline" id="adminWelcome"></span>
+            <span class="last-update d-none d-lg-inline" id="lastUpdate"></span>
+            <div class="form-check form-switch text-white mb-0 mx-2" title="تحديث تلقائي كل دقيقة">
+                <input class="form-check-input" type="checkbox" id="autoRefresh">
+                <label class="form-check-label small" for="autoRefresh">تحديث تلقائي</label>
+            </div>
+            <button id="printBtn" class="btn btn-outline-light btn-sm" title="طباعة التقرير"><i class="bi bi-printer"></i></button>
             <a href="index.html" class="btn btn-outline-light btn-sm">الرئيسية</a>
             <button id="logoutBtn" class="btn btn-warning btn-sm fw-bold">خروج</button>
         </div>
@@ -30,133 +36,111 @@
 </nav>
 
 <main class="container py-4">
-    <div id="alertBox" class="alert d-none"></div>
+    <div id="alertBox" class="alert d-none" role="status"></div>
 
-    <!-- بطاقات الإحصاءات -->
-    <section class="row g-3 mb-4" id="statsCards">
-        <div class="col-md-4 col-lg-2">
-            <div class="card stat-card shadow-sm p-3 text-center">
-                <i class="bi bi-box-seam-fill text-success fs-3 mb-1"></i>
-                <div class="stat-value" id="statRescued">0</div>
-                <div class="stat-label">وجبة مُنقذة</div>
-            </div>
-        </div>
-        <div class="col-md-4 col-lg-2">
-            <div class="card stat-card shadow-sm p-3 text-center">
-                <i class="bi bi-cloud-check-fill text-info fs-3 mb-1"></i>
-                <div class="stat-value" id="statCo2">0</div>
-                <div class="stat-label">كغم CO₂ مُتجنَّب</div>
-            </div>
-        </div>
-        <div class="col-md-4 col-lg-2">
-            <div class="card stat-card shadow-sm p-3 text-center">
-                <i class="bi bi-shop text-primary fs-3 mb-1"></i>
-                <div class="stat-value" id="statRestaurants">0</div>
-                <div class="stat-label">مطعم موثق</div>
-            </div>
-        </div>
-        <div class="col-md-4 col-lg-2">
-            <div class="card stat-card shadow-sm p-3 text-center">
-                <i class="bi bi-heart-fill text-danger fs-3 mb-1"></i>
-                <div class="stat-value" id="statCharities">0</div>
-                <div class="stat-label">جمعية موثقة</div>
-            </div>
-        </div>
-        <div class="col-md-4 col-lg-2">
-            <div class="card stat-card shadow-sm p-3 text-center">
-                <i class="bi bi-people-fill text-secondary fs-3 mb-1"></i>
-                <div class="stat-value" id="statConsumers">0</div>
-                <div class="stat-label">مستهلك</div>
-            </div>
-        </div>
-        <div class="col-md-4 col-lg-2">
-            <div class="card stat-card shadow-sm p-3 text-center border-warning">
-                <i class="bi bi-hourglass-split text-warning fs-3 mb-1"></i>
-                <div class="stat-value" id="statPending">0</div>
-                <div class="stat-label">بانتظار التوثيق</div>
-            </div>
-        </div>
+    <section class="row g-3 mb-4">
+        <div class="col-6 col-md-4 col-lg-2"><div class="stat-card"><div class="stat-icon bg-success-subtle text-success"><i class="bi bi-box-seam-fill"></i></div><div><div class="stat-value" id="statRescued">0</div><div class="stat-label">وجبة مُنقذة</div></div></div></div>
+        <div class="col-6 col-md-4 col-lg-2"><div class="stat-card"><div class="stat-icon bg-info-subtle text-info-emphasis"><i class="bi bi-cloud-check-fill"></i></div><div><div class="stat-value" id="statCo2">0</div><div class="stat-label">كغم CO₂ مُتجنَّب</div></div></div></div>
+        <div class="col-6 col-md-4 col-lg-2"><div class="stat-card"><div class="stat-icon bg-primary-subtle text-primary"><i class="bi bi-shop"></i></div><div><div class="stat-value" id="statRestaurants">0</div><div class="stat-label">مطعم موثق</div></div></div></div>
+        <div class="col-6 col-md-4 col-lg-2"><div class="stat-card"><div class="stat-icon bg-danger-subtle text-danger"><i class="bi bi-heart-fill"></i></div><div><div class="stat-value" id="statCharities">0</div><div class="stat-label">جمعية موثقة</div></div></div></div>
+        <div class="col-6 col-md-4 col-lg-2"><div class="stat-card"><div class="stat-icon bg-secondary-subtle text-secondary"><i class="bi bi-people-fill"></i></div><div><div class="stat-value" id="statConsumers">0</div><div class="stat-label">مستهلك</div></div></div></div>
+        <div class="col-6 col-md-4 col-lg-2"><div class="stat-card attention calm" id="pendingCard" role="button" tabindex="0"><div class="stat-icon bg-warning-subtle text-warning-emphasis"><i class="bi bi-hourglass-split"></i></div><div><div class="stat-value" id="statPending">0</div><div class="stat-label">بانتظار التوثيق</div></div></div></div>
     </section>
 
-    <!-- جدول طلبات التوثيق -->
-    <section class="card admin-card shadow-sm p-4 mb-4">
-        <div class="d-flex justify-content-between align-items-center mb-3">
-            <h5 class="fw-bold mb-0 text-success">
-                <i class="bi bi-patch-check-fill me-1"></i> طلبات توثيق المطاعم والجمعيات
-            </h5>
-            <button id="refreshBtn" class="btn btn-outline-success btn-sm">
-                <i class="bi bi-arrow-clockwise"></i> تحديث
-            </button>
-        </div>
+    <ul class="nav admin-tabs mb-3" role="tablist">
+        <li class="nav-item"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tabPending" id="tabPendingBtn">طلبات التوثيق<span class="tab-count" id="cntPending">0</span></button></li>
+        <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabReports">بلاغات سلامة الغذاء<span class="tab-count" id="cntReports">0</span></button></li>
+        <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabUsers">المستخدمون<span class="tab-count" id="cntUsers">0</span></button></li>
+        <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabLog">سجل النشاط</button></li>
+    </ul>
 
-        <div class="table-responsive">
-            <table class="table table-hover align-middle mb-0">
-                <thead class="table-light">
-                    <tr>
-                        <th>النوع</th>
-                        <th>اسم الجهة</th>
-                        <th>المسؤول</th>
-                        <th>البريد والهاتف</th>
-                        <th>التفاصيل / الترخيص</th>
-                        <th>الإجراء</th>
-                    </tr>
-                </thead>
-                <tbody id="pendingTable">
-                    <tr><td colspan="6" class="text-center text-muted py-4">جاري تحميل الطلبات...</td></tr>
-                </tbody>
-            </table>
-        </div>
-    </section>
+    <div class="tab-content">
+        <!-- طلبات التوثيق -->
+        <section class="tab-pane fade show active admin-card" id="tabPending">
+            <div class="toolbar">
+                <input type="search" id="pendingSearch" class="form-control form-control-sm search" placeholder="ابحث بالاسم أو البريد أو الهاتف">
+                <select id="pendingRole" class="form-select form-select-sm w-auto">
+                    <option value="">كل الأنواع</option><option value="restaurant">مطاعم</option><option value="charity">جمعيات</option>
+                </select>
+                <button id="exportPending" class="btn btn-outline-secondary btn-sm"><i class="bi bi-download"></i> تصدير CSV</button>
+                <button id="refreshBtn" class="btn btn-outline-success btn-sm ms-auto me-0"><i class="bi bi-arrow-clockwise"></i> تحديث</button>
+            </div>
+            <div class="bulk-bar" id="bulkBar">
+                <span><b id="bulkCount">0</b> طلبات محددة</span>
+                <button id="bulkVerify" class="btn btn-success btn-sm"><i class="bi bi-check2-all"></i> توثيق المحدد</button>
+                <button id="bulkClear" class="btn btn-outline-light btn-sm">إلغاء التحديد</button>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead><tr>
+                        <th><input type="checkbox" class="form-check-input" id="checkAll" aria-label="تحديد الكل"></th>
+                        <th>النوع</th><th>اسم الجهة</th><th>المسؤول</th><th>البريد والهاتف</th><th>التفاصيل / الترخيص</th><th>الإجراء</th>
+                    </tr></thead>
+                    <tbody id="pendingTable"><tr><td colspan="7" class="empty-state">جاري تحميل الطلبات...</td></tr></tbody>
+                </table>
+            </div>
+        </section>
 
-    <!-- جدول بلاغات سلامة الغذاء -->
-    <section class="card admin-card shadow-sm p-4 mb-4">
-        <h5 class="fw-bold mb-3 text-danger">
-            <i class="bi bi-exclamation-triangle-fill me-1"></i> بلاغات سلامة الغذاء
-        </h5>
-        <div class="table-responsive">
-            <table class="table table-hover align-middle mb-0">
-                <thead class="table-light">
-                    <tr>
-                        <th>المطعم</th>
-                        <th>المُبلِّغ</th>
-                        <th>تفاصيل البلاغ</th>
-                        <th>نقاط المطعم</th>
-                        <th>الحالة</th>
-                        <th>الإجراء</th>
-                    </tr>
-                </thead>
-                <tbody id="reportsTable">
-                    <tr><td colspan="6" class="text-center text-muted py-4">جاري تحميل البلاغات...</td></tr>
-                </tbody>
-            </table>
-        </div>
-    </section>
+        <!-- البلاغات -->
+        <section class="tab-pane fade admin-card" id="tabReports">
+            <div class="toolbar">
+                <input type="search" id="reportSearch" class="form-control form-control-sm search" placeholder="ابحث باسم المطعم أو المُبلِّغ">
+                <select id="reportStatus" class="form-select form-select-sm w-auto">
+                    <option value="">كل الحالات</option><option value="pending">قيد المراجعة</option><option value="closed">تمت المعالجة</option>
+                </select>
+                <button id="exportReports" class="btn btn-outline-secondary btn-sm"><i class="bi bi-download"></i> تصدير CSV</button>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead><tr><th>المطعم</th><th>المُبلِّغ</th><th>تفاصيل البلاغ</th><th>نقاط المطعم</th><th>الحالة</th><th>الإجراء</th></tr></thead>
+                    <tbody id="reportsTable"><tr><td colspan="6" class="empty-state">جاري تحميل البلاغات...</td></tr></tbody>
+                </table>
+            </div>
+        </section>
 
-    <!-- جدول جميع المستخدمين -->
-    <section class="card admin-card shadow-sm p-4">
-        <h5 class="fw-bold mb-3">
-            <i class="bi bi-people me-1 text-dark"></i> جميع المستخدمين المسجلين
-        </h5>
-        <div class="table-responsive">
-            <table class="table table-hover align-middle mb-0">
-                <thead class="table-light">
-                    <tr>
-                        <th>#</th>
-                        <th>الاسم</th>
-                        <th>البريد الإلكتروني</th>
-                        <th>الدور</th>
-                        <th>الحالة</th>
-                        <th>نقاط الالتزام</th>
-                    </tr>
-                </thead>
-                <tbody id="usersTable">
-                    <tr><td colspan="6" class="text-center text-muted py-4">جاري تحميل المستخدمين...</td></tr>
-                </tbody>
-            </table>
-        </div>
-    </section>
+        <!-- المستخدمون -->
+        <section class="tab-pane fade admin-card" id="tabUsers">
+            <div class="toolbar">
+                <input type="search" id="userSearch" class="form-control form-control-sm search" placeholder="ابحث بالاسم أو البريد">
+                <select id="userRole" class="form-select form-select-sm w-auto">
+                    <option value="">كل الأدوار</option><option value="admin">مدير</option><option value="restaurant">مطعم</option><option value="charity">جمعية</option><option value="consumer">مستهلك</option>
+                </select>
+                <select id="userState" class="form-select form-select-sm w-auto">
+                    <option value="">كل الحالات</option><option value="verified">موثق</option><option value="unverified">بانتظار التوثيق</option><option value="suspended">موقوف</option>
+                </select>
+                <button id="exportUsers" class="btn btn-outline-secondary btn-sm"><i class="bi bi-download"></i> تصدير CSV</button>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead><tr><th>#</th><th>الاسم</th><th>البريد الإلكتروني</th><th>الدور</th><th>الحالة</th><th>نقاط الالتزام</th><th>الإجراء</th></tr></thead>
+                    <tbody id="usersTable"><tr><td colspan="7" class="empty-state">جاري تحميل المستخدمين...</td></tr></tbody>
+                </table>
+            </div>
+        </section>
+
+        <!-- السجل -->
+        <section class="tab-pane fade admin-card" id="tabLog">
+            <div class="toolbar">
+                <span class="text-muted small">آخر الإجراءات التي نفذتها من هذا المتصفح</span>
+                <button id="clearLog" class="btn btn-outline-danger btn-sm ms-auto me-0"><i class="bi bi-trash"></i> مسح السجل</button>
+            </div>
+            <div id="logList"></div>
+        </section>
+    </div>
 </main>
 
+<!-- نافذة التأكيد -->
+<div class="modal fade" id="confirmModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header"><h5 class="modal-title fw-bold" id="confirmTitle"></h5><button type="button" class="btn-close ms-0 me-auto" data-bs-dismiss="modal" aria-label="إغلاق"></button></div>
+            <div class="modal-body" id="confirmBody"></div>
+            <div class="modal-footer"><button class="btn btn-light" data-bs-dismiss="modal">إلغاء</button><button class="btn" id="confirmOk"></button></div>
+        </div>
+    </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 <script src="api.js"></script>
 <script src="admin.js"></script>
 </body>
