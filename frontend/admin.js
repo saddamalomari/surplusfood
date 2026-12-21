@@ -917,5 +917,81 @@ $('logoutBtn').addEventListener('click', async () => {
     window.location.href = 'login.html';
 });
 
+
+/* يُضاف في admin.html بعد admin.js */
+
+// 1) أي خطأ من الخادم يظهر برسالة واضحة بدل أن يبدو الزر معطلاً، مع منع تكرار الطلب
+const inFlight = new Set();
+const rawApi = apiRequest;
+apiRequest = async function (url, method = 'GET', body) {
+    const write = method !== 'GET';
+    const key = `${method} ${url}`;
+    if (write && inFlight.has(key)) return { error: 'الطلب قيد التنفيذ، انتظر لحظة.' };
+    if (write) { inFlight.add(key); document.body.style.cursor = 'progress'; }
+    try {
+        const d = await rawApi(url, method, body);
+        if (d && d.success === false && !d.error) d.error = d.message;
+        if (write && d && !d.error) scheduleRefresh();
+        return d ?? { error: `لا يوجد رد من الخادم (${key})` };
+    } catch (e) {
+        console.error(key, e);
+        return { error: `فشل الطلب ${key}. تأكد أن المسار موجود في الخادم وأن الخادم يعمل.` };
+    } finally {
+        if (write) { inFlight.delete(key); document.body.style.cursor = ''; }
+    }
+};
+
+// 2) رسائل الخطأ تبقى ظاهرة مدة أطول
+showAlert = function (message, type = 'success') {
+    const box = $('alertBox');
+    box.className = `alert alert-${type}`;
+    box.textContent = message;
+    clearTimeout(alertTimer);
+    alertTimer = setTimeout(() => box.classList.add('d-none'), type === 'danger' ? 9000 : 4000);
+};
+
+// 3) تذكّر آخر تبويب 
+const store = {
+    get: k => { try { return localStorage.getItem(k); } catch { return null; } },
+    set: (k, v) => { try { localStorage.setItem(k, v); } catch {} }
+};
+document.addEventListener('shown.bs.tab', e => {
+    const t = e.target.dataset.bsTarget;
+    if (e.target.closest('.admin-tabs')) store.set('adminTab', t);
+});
+const savedTab = document.querySelector(`.admin-tabs [data-bs-target="${store.get('adminTab')}"]`);
+if (savedTab) bootstrap.Tab.getOrCreateInstance(savedTab).show();
+
+// 4) اختصارات: "/" للبحث، وEnter على بطاقة "بانتظار التوثيق"
+document.addEventListener('keydown', e => {
+    if (e.key !== '/' || e.target.matches('input, textarea, select') || document.querySelector('.modal.show')) return;
+    const search = document.querySelector('.tab-pane.active .search');
+    if (search) { e.preventDefault(); search.focus(); }
+});
+$('pendingCard').addEventListener('keydown', e => { if (e.key === 'Enter') $('pendingCard').click(); });
+
+// 5) تحديث تلقائي بعد كل إجراء وعند تغيير التبويب (بدل مفتاح "تحديث تلقائي")
+let refreshTimer;
+function scheduleRefresh() {
+    clearTimeout(refreshTimer);
+    refreshTimer = setTimeout(() => loadAll(), 400);
+}
+$('autoRefresh').closest('.form-switch').classList.add('d-none');
+document.addEventListener('shown.bs.tab', e => { if (e.target.closest('.admin-tabs')) scheduleRefresh(); });
+
+// 6) إذا فشل تحميل المستخدمين يظهر السبب بدل جدول فارغ
+loadUsers = async function () {
+    const rows = await apiRequest('/admin/users');
+    if (!Array.isArray(rows)) {
+        $('cntUsers').textContent = '!';
+        $('usersTable').innerHTML = emptyRow(7, 'bi-exclamation-triangle', `تعذر تحميل المستخدمين: ${esc(rows?.error || rows?.message || 'خطأ غير معروف')}`);
+        return;
+    }
+    state.users = rows;
+    $('cntUsers').textContent = rows.length;
+    renderUsers();
+};
+scheduleRefresh();
+
 renderLog();
 loadAll();
