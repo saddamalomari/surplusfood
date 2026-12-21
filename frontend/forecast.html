@@ -12,6 +12,7 @@
     <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#092B49">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
     <script>
@@ -156,10 +157,11 @@
                             <th>الكمية التقديرية + الأمان</th>
                             <th>المطلوب شراؤه</th>
                             <th>الحالة</th>
+                            <th>إجراءات</th>
                         </tr>
                     </thead>
                     <tbody id="materialsTableBody">
-                        <tr><td colspan="6" class="empty-cell">لا توجد بيانات مشتريات معروضة بعد</td></tr>
+                        <tr><td colspan="7" class="empty-cell">لا توجد بيانات مشتريات معروضة بعد</td></tr>
                     </tbody>
                 </table>
             </div>
@@ -167,106 +169,50 @@
         <section class="card" id="opsCard" aria-labelledby="opsTitle">
             <div class="section-header">
                 <div>
-                    <h2 id="opsTitle">الإدارة التشغيلية: المواد الخام والوصفات والمبيعات اليومية</h2>
-                    <p class="subtitle">ثلاث خطوات تغذّي دقة التنبؤ: سجّل المخزون، اربط كل وجبة بمكوناتها، ثم أدخل مبيعات اليوم.</p>
+                    <h2 id="opsTitle">الإدارة التشغيلية</h2>
+                    <p class="subtitle">أضف وعدّل واحذف المواد الخام والوصفات والمبيعات اليومية التي تغذّي التنبؤ.</p>
                 </div>
                 <button type="button" id="refreshOpsBtn" class="btn btn-secondary">تحديث البيانات</button>
             </div>
-
-            <div class="ops-grid">
-                <form id="materialForm" class="ops-box" novalidate>
-                    <h3><span class="step-no">1</span> إضافة أو تزويد مادة خام</h3>
-                    <div class="form-group">
-                        <label for="materialName">اسم المادة الخام</label>
-                        <input type="text" id="materialName" list="materialNames" placeholder="مثال: chicken أو طحين" autocomplete="off" required />
-                        <small class="hint">اختر مادة موجودة لتزويد مخزونها، أو اكتب اسماً جديداً.</small>
-                    </div>
-                    <div class="ops-row">
-                        <div class="form-group">
-                            <label for="materialUnit">الوحدة</label>
-                            <select id="materialUnit">
-                                <option value="kg">كيلوغرام (kg)</option>
-                                <option value="g">غرام (g)</option>
-                                <option value="piece">قطعة (piece)</option>
-                                <option value="liter">لتر (liter)</option>
-                            </select>
-                        </div>
-                        <div class="form-group">
-                            <label for="materialStock">الكمية المضافة</label>
-                            <input type="number" id="materialStock" step="0.01" min="0" value="10" inputmode="decimal" required />
-                        </div>
-                    </div>
-                    <button type="submit" class="btn btn-primary">حفظ / تزويد المخزون</button>
-                </form>
-
-                <form id="recipeForm" class="ops-box" novalidate>
-                    <h3><span class="step-no">2</span> ربط وصفة وجبة بمكوّن خام</h3>
-                    <div class="form-group">
-                        <label for="recipeMealKey">اسم الوجبة (Meal Key)</label>
-                        <input type="text" id="recipeMealKey" list="mealKeys" placeholder="مثال: shawarma أو pizza" autocomplete="off" required />
-                    </div>
-                    <div class="ops-row">
-                        <div class="form-group">
-                            <label for="recipeMaterialSelect">المادة الخام</label>
-                            <select id="recipeMaterialSelect" required>
-                                <option value="">-- اختر المادة الخام --</option>
-                            </select>
-                        </div>
-                        <div class="form-group">
-                            <label for="recipeQtyPerUnit">الاستهلاك لكل وجبة</label>
-                            <input type="number" id="recipeQtyPerUnit" step="0.001" min="0.001" inputmode="decimal" placeholder="مثال: 0.15" required />
-                        </div>
-                    </div>
-                    <button type="submit" class="btn btn-primary">حفظ مكوّن الوصفة</button>
-                </form>
-
-                <form id="salesForm" class="ops-box" novalidate>
-                    <h3><span class="step-no">3</span> تسجيل مبيعات يومية (خصم تلقائي)</h3>
-                    <div class="form-group">
-                        <label for="salesMealKey">اسم الوجبة</label>
-                        <input type="text" id="salesMealKey" list="mealKeys" placeholder="مثال: shawarma" autocomplete="off" required />
-                    </div>
-                    <div class="ops-row">
-                        <div class="form-group">
-                            <label for="salesDate">تاريخ البيع</label>
-                            <input type="date" id="salesDate" required />
-                        </div>
-                        <div class="form-group">
-                            <label for="preparedQty">الكمية المحضّرة</label>
-                            <input type="number" id="preparedQty" min="0" value="45" inputmode="numeric" required />
-                        </div>
-                    </div>
-                    <div class="form-group">
-                        <label for="soldQty">الكمية المباعة فعلياً</label>
-                        <input type="number" id="soldQty" min="0" value="40" inputmode="numeric" required />
-                        <small class="hint sales-preview" id="salesPreview" aria-live="polite"></small>
-                    </div>
-                    <button type="submit" class="btn btn-primary">تسجيل المبيعات وخصم المخزون</button>
-                </form>
+            <div class="tabs" role="tablist">
+                <button type="button" class="tab active" role="tab" id="tab-material" data-tab="material" aria-selected="true">المواد الخام <span class="count-badge" id="materialsCount">0</span></button>
+                <button type="button" class="tab" role="tab" id="tab-recipe" data-tab="recipe" aria-selected="false">الوصفات <span class="count-badge" id="recipesCount">0</span></button>
+                <button type="button" class="tab" role="tab" id="tab-sales" data-tab="sales" aria-selected="false">المبيعات <span class="count-badge" id="salesCount">0</span></button>
             </div>
-
-            <div class="ops-tables">
-                <div>
-                    <h3>رصيد المواد الخام الحالي <span class="count-badge" id="materialsCount">0</span></h3>
-                    <div class="table-wrap">
-                        <table>
-                            <thead><tr><th>المادة الخام</th><th>الوحدة</th><th>الرصيد الحالي</th></tr></thead>
-                            <tbody id="currentMaterialsBody">
-                                <tr><td colspan="3" class="empty-cell">لا توجد مواد خام مسجلة بعد.</td></tr>
-                            </tbody>
-                        </table>
-                    </div>
+            <div class="tab-panel" id="panel-material" role="tabpanel" aria-labelledby="tab-material">
+                <div class="toolbar">
+                    <input type="search" class="search ops-search" data-kind="material" placeholder="ابحث في المخزون…" aria-label="ابحث في المخزون…" />
+                    <button type="button" class="btn btn-primary btn-add" data-add="material">＋ إضافة مادة</button>
                 </div>
-                <div>
-                    <h3>الوصفات المعرّفة حالياً <span class="count-badge" id="recipesCount">0</span></h3>
-                    <div class="table-wrap">
-                        <table>
-                            <thead><tr><th>الوجبة</th><th>المادة الخام</th><th>الاستهلاك / وجبة</th></tr></thead>
-                            <tbody id="currentRecipesBody">
-                                <tr><td colspan="3" class="empty-cell">لا توجد وصفات مسجلة بعد.</td></tr>
-                            </tbody>
-                        </table>
-                    </div>
+                <div class="table-wrap">
+                    <table>
+                        <thead><tr><th>المادة الخام</th><th>الوحدة</th><th>الرصيد الحالي</th><th>إجراءات</th></tr></thead>
+                        <tbody id="currentMaterialsBody"><tr><td colspan="4" class="empty-cell">لا توجد مواد خام مسجلة بعد.</td></tr></tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="tab-panel" id="panel-recipe" role="tabpanel" aria-labelledby="tab-recipe" hidden>
+                <div class="toolbar">
+                    <input type="search" class="search ops-search" data-kind="recipe" placeholder="ابحث في الوصفات…" aria-label="ابحث في الوصفات…" />
+                    <button type="button" class="btn btn-primary btn-add" data-add="recipe">＋ إضافة مكوّن</button>
+                </div>
+                <div class="table-wrap">
+                    <table>
+                        <thead><tr><th>الوجبة</th><th>المادة الخام</th><th>الاستهلاك / وجبة</th><th>إجراءات</th></tr></thead>
+                        <tbody id="currentRecipesBody"><tr><td colspan="4" class="empty-cell">لا توجد وصفات مسجلة بعد.</td></tr></tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="tab-panel" id="panel-sales" role="tabpanel" aria-labelledby="tab-sales" hidden>
+                <div class="toolbar">
+                    <input type="search" class="search ops-search" data-kind="sales" placeholder="ابحث بالوجبة أو التاريخ…" aria-label="ابحث بالوجبة أو التاريخ…" />
+                    <button type="button" class="btn btn-primary btn-add" data-add="sales">＋ تسجيل مبيعات</button>
+                </div>
+                <div class="table-wrap">
+                    <table>
+                        <thead><tr><th>التاريخ</th><th>الوجبة</th><th>المحضّر</th><th>المباع</th><th>الفائض</th><th>إجراءات</th></tr></thead>
+                        <tbody id="salesBody"><tr><td colspan="6" class="empty-cell">لا توجد مبيعات مسجلة بعد.</td></tr></tbody>
+                    </table>
                 </div>
             </div>
             <datalist id="mealKeys"></datalist>
@@ -329,6 +275,112 @@
                 <button type="button" id="cancelConvertBtn" class="btn btn-secondary">إلغاء</button>
             </div>
         </form>
+    </dialog>
+
+    <dialog id="materialDialog" aria-labelledby="materialTitle">
+                <form id="materialForm" class="modal-form ops-box" novalidate>
+                    <h3 id="materialTitle">مادة خام</h3>
+                    <p class="modal-info" id="materialInfo" hidden></p>
+                    <div class="form-group">
+                        <label for="materialName">اسم المادة الخام</label>
+                        <input type="text" id="materialName" list="materialNames" placeholder="مثال: chicken أو طحين" autocomplete="off" required />
+                        <small class="hint">اختر مادة موجودة لتزويد مخزونها، أو اكتب اسماً جديداً.</small>
+                    </div>
+                    <div class="ops-row">
+                        <div class="form-group">
+                            <label for="materialUnit">الوحدة</label>
+                            <select id="materialUnit">
+                                <option value="kg">كيلوغرام (kg)</option>
+                                <option value="g">غرام (g)</option>
+                                <option value="piece">قطعة (piece)</option>
+                                <option value="liter">لتر (liter)</option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label for="materialStock">الكمية المضافة</label>
+                            <input type="number" id="materialStock" step="0.01" min="0" value="10" inputmode="decimal" required />
+                        </div>
+                    </div>
+                    <div class="form-group" id="minStockGroup" hidden>
+                        <label for="materialMin">الحد الأدنى للمخزون</label>
+                        <input type="number" id="materialMin" step="0.01" min="0" inputmode="decimal" placeholder="اتركه فارغاً لعدم تغييره" />
+                    </div>
+                    <p class="modal-error" role="alert" hidden></p>
+                    <div class="modal-actions">
+                        <button type="submit" class="btn btn-primary">حفظ / تزويد المخزون</button>
+                        <button type="button" class="btn btn-secondary" data-close>إلغاء</button>
+                    </div>
+                </form>
+    </dialog>
+
+    <dialog id="recipeDialog" aria-labelledby="recipeTitle">
+                <form id="recipeForm" class="modal-form ops-box" novalidate>
+                    <h3 id="recipeTitle">مكوّن وصفة</h3>
+                    <p class="modal-info" id="recipeInfo" hidden></p>
+                    <div class="form-group">
+                        <label for="recipeMealKey">اسم الوجبة (Meal Key)</label>
+                        <input type="text" id="recipeMealKey" list="mealKeys" placeholder="مثال: shawarma أو pizza" autocomplete="off" required />
+                    </div>
+                    <div class="ops-row">
+                        <div class="form-group">
+                            <label for="recipeMaterialSelect">المادة الخام</label>
+                            <select id="recipeMaterialSelect" required>
+                                <option value="">-- اختر المادة الخام --</option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label for="recipeQtyPerUnit">الاستهلاك لكل وجبة</label>
+                            <input type="number" id="recipeQtyPerUnit" step="0.001" min="0.001" inputmode="decimal" placeholder="مثال: 0.15" required />
+                        </div>
+                    </div>
+                    <p class="modal-error" role="alert" hidden></p>
+                    <div class="modal-actions">
+                        <button type="submit" class="btn btn-primary">حفظ مكوّن الوصفة</button>
+                        <button type="button" class="btn btn-secondary" data-close>إلغاء</button>
+                    </div>
+                </form>
+    </dialog>
+
+    <dialog id="salesDialog" aria-labelledby="salesTitle">
+                <form id="salesForm" class="modal-form ops-box" novalidate>
+                    <h3 id="salesTitle">مبيعات يومية</h3>
+                    <p class="modal-info" id="salesInfo" hidden></p>
+                    <div class="form-group">
+                        <label for="salesMealKey">اسم الوجبة</label>
+                        <input type="text" id="salesMealKey" list="mealKeys" placeholder="مثال: shawarma" autocomplete="off" required />
+                    </div>
+                    <div class="ops-row">
+                        <div class="form-group">
+                            <label for="salesDate">تاريخ البيع</label>
+                            <input type="date" id="salesDate" required />
+                        </div>
+                        <div class="form-group">
+                            <label for="preparedQty">الكمية المحضّرة</label>
+                            <input type="number" id="preparedQty" min="0" value="45" inputmode="numeric" required />
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label for="soldQty">الكمية المباعة فعلياً</label>
+                        <input type="number" id="soldQty" min="0" value="40" inputmode="numeric" required />
+                        <small class="hint sales-preview" id="salesPreview" aria-live="polite"></small>
+                    </div>
+                    <p class="modal-error" role="alert" hidden></p>
+                    <div class="modal-actions">
+                        <button type="submit" class="btn btn-primary">تسجيل المبيعات وخصم المخزون</button>
+                        <button type="button" class="btn btn-secondary" data-close>إلغاء</button>
+                    </div>
+                </form>
+    </dialog>
+
+    <dialog id="confirmDialog" aria-labelledby="confirmTitle">
+        <div class="modal-form">
+            <h3 id="confirmTitle">تأكيد الحذف</h3>
+            <p id="confirmText"></p>
+            <div class="modal-actions">
+                <button type="button" class="btn btn-danger" id="confirmYes">نعم، احذف</button>
+                <button type="button" class="btn btn-secondary" id="confirmNo">إلغاء</button>
+            </div>
+        </div>
     </dialog>
 
     <script src="api.js"></script>

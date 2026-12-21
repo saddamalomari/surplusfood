@@ -80,19 +80,23 @@ function showStatus(msg, type = 'success', onRetry) {
 }
 
 /* ---------- الاتصال بالخادم ---------- */
-async function api(path, body) {
+async function api(path, body, method) {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 20000);
+    // 70 ثانية: الخدمة المجانية قد تحتاج قرابة دقيقة لتستيقظ
+    const timer = setTimeout(() => ctrl.abort(), 70000);
+    const headers = { 'Content-Type': 'application/json' };
+    const token = localStorage.getItem('token') || localStorage.getItem('authToken');
+    if (token) headers.Authorization = `Bearer ${token}`;
     try {
         const res = await fetch(`${BASE_API}${path}`, {
-            method: body === undefined ? 'GET' : 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            method: method || (body === undefined ? 'GET' : 'POST'),
+            headers,
             body: body === undefined ? undefined : JSON.stringify(body),
             signal: ctrl.signal,
         });
         let data = {};
         try { data = await res.json(); } catch { /* رد غير JSON */ }
-        if (!res.ok) throw new Error(data.error || data.detail || 'تعذر إكمال الطلب');
+        if (!res.ok) throw Object.assign(new Error(data.error || data.detail || (res.status === 404 ? 'هذه العملية غير مضافة في الخادم بعد' : 'تعذر إكمال الطلب')), { status: res.status });
         return data;
     } catch (err) {
         if (err.name === 'AbortError') throw new Error('انتهت مهلة الاتصال بالخادم، حاول مرة أخرى');
@@ -154,7 +158,9 @@ function renderMeals() {
                             <div class="meter" title="${share}% من الإنتاج المتوقع"><span style="width:${share}%"></span></div>
                         </div>
                     </td>
-                    <td data-label="إجراء سريع">${action}</td>
+                    <td data-label="إجراء سريع"><div class="actions">${action}
+                        <button type="button" class="act" data-sale="${encodeURIComponent(item.meal_key)}">＋ مبيعات</button>
+                        <button type="button" class="act" data-recipe="${encodeURIComponent(item.meal_key)}">＋ مكوّن</button></div></td>
                 </tr>`;
         })
         .join('');
@@ -172,12 +178,12 @@ function visibleMaterials() {
 
 function renderMaterials() {
     if (!state.materials.length) {
-        materialsTableBody.innerHTML = '<tr><td colspan="6" class="empty-cell">لا توجد بيانات مواد خام</td></tr>';
+        materialsTableBody.innerHTML = '<tr><td colspan="7" class="empty-cell">لا توجد بيانات مواد خام</td></tr>';
         return;
     }
     const list = visibleMaterials();
     if (!list.length) {
-        materialsTableBody.innerHTML = '<tr><td colspan="6" class="empty-cell">لا توجد مواد مطابقة للتصفية الحالية</td></tr>';
+        materialsTableBody.innerHTML = '<tr><td colspan="7" class="empty-cell">لا توجد مواد مطابقة للتصفية الحالية</td></tr>';
         return;
     }
 
@@ -193,6 +199,7 @@ function renderMaterials() {
                     <td data-label="الكمية التقديرية + الأمان">${fmt(mat.estimated_needed_with_safety)}</td>
                     <td data-label="المطلوب شراؤه" class="${needs ? 'highlight-buy' : ''}">${fmt(buyQty)}</td>
                     <td data-label="الحالة"><span class="pill ${needs ? 'buy' : 'ok'}">${needs ? 'يحتاج شراء' : 'كافٍ'}</span></td>
+                    <td data-label="إجراءات"><button type="button" class="act" data-topup="${state.materials.indexOf(mat)}">${needs ? 'تم الشراء' : 'تزويد'}</button></td>
                 </tr>`;
         })
         .join('');
@@ -226,7 +233,7 @@ async function generate() {
     generateBtn.disabled = true;
     generateBtn.innerHTML = 'جاري الحساب<span class="spinner"></span>';
     mealsTableBody.innerHTML = skeletonRows(4);
-    materialsTableBody.innerHTML = skeletonRows(6);
+    materialsTableBody.innerHTML = skeletonRows(7);
 
     const providerId = Number(providerIdInput.value);
     const targetDate = targetDateInput.value || null;
@@ -255,7 +262,7 @@ async function generate() {
         showStatus(data.message || 'تم توليد التوقعات وقائمة المشتريات بنجاح');
     } catch (err) {
         mealsTableBody.innerHTML = '<tr><td colspan="4" class="empty-cell">تعذر تحميل البيانات</td></tr>';
-        materialsTableBody.innerHTML = '<tr><td colspan="6" class="empty-cell">تعذر تحميل البيانات</td></tr>';
+        materialsTableBody.innerHTML = '<tr><td colspan="7" class="empty-cell">تعذر تحميل البيانات</td></tr>';
         showStatus(err.message, 'error', generate);
     } finally {
         generateBtn.disabled = false;
@@ -568,10 +575,14 @@ const materialForm = $('materialForm');
 const recipeForm = $('recipeForm');
 const salesForm = $('salesForm');
 const recipeMaterialSelect = $('recipeMaterialSelect');
-const currentMaterialsBody = $('currentMaterialsBody');
-const currentRecipesBody = $('currentRecipesBody');
 const salesDateInput = $('salesDate');
-const ops = { materials: [], recipes: [] };
+const ops = { materials: [], recipes: [], sales: [] };
+const editing = { material: null, recipe: null, sales: null };
+
+const pid = () => Number(providerIdInput.value);
+const materialIdOf = (r) => r.material_id ?? ops.materials.find((m) => m.material_name === r.material_name)?.material_id;
+const rowActions = (kind, i, extra = '') =>
+    `<div class="actions">${extra}<button type="button" class="act" data-edit="${kind}" data-i="${i}">تعديل</button><button type="button" class="act danger" data-del="${kind}" data-i="${i}">حذف</button></div>`;
 
 function fillDatalists() {
     const meals = new Set([...ops.recipes.map((r) => r.meal_key), ...state.meals.map((m) => m.meal_key)]);
@@ -579,80 +590,155 @@ function fillDatalists() {
     $('materialNames').innerHTML = ops.materials.map((m) => `<option value="${esc(m.material_name)}">`).join('');
 }
 
+function fillTable(bodyId, kind, cols, emptyText, text, row) {
+    const q = document.querySelector(`.ops-search[data-kind="${kind}"]`).value.trim().toLowerCase();
+    const list = ops[`${kind}s`];
+    const html = list.map((x, i) => (text(x).toLowerCase().includes(q) ? `<tr>${row(x, i)}</tr>` : '')).join('');
+    $(bodyId).innerHTML = html || `<tr><td colspan="${cols}" class="empty-cell">${list.length ? 'لا توجد نتائج مطابقة' : emptyText}</td></tr>`;
+}
+
 function renderOps() {
-    const { materials, recipes } = ops;
-    $('materialsCount').textContent = fmt(materials.length);
-    $('recipesCount').textContent = fmt(recipes.length);
+    $('materialsCount').textContent = fmt(ops.materials.length);
+    $('recipesCount').textContent = fmt(ops.recipes.length);
+    $('salesCount').textContent = fmt(ops.sales.length);
 
     const selected = recipeMaterialSelect.value;
     recipeMaterialSelect.innerHTML =
         '<option value="">-- اختر المادة الخام --</option>' +
-        materials.map((m) => `<option value="${esc(m.material_id)}">${esc(m.material_name)} (${esc(m.unit)})</option>`).join('');
+        ops.materials.map((m) => `<option value="${esc(m.material_id)}">${esc(m.material_name)} (${esc(m.unit)})</option>`).join('');
     recipeMaterialSelect.value = selected;
 
-    currentMaterialsBody.innerHTML = materials.length
-        ? materials.map((m) => {
-              const stock = Number(m.current_stock || 0);
-              return `<tr>
-                <td data-label="المادة الخام"><strong>${esc(m.material_name)}</strong></td>
-                <td data-label="الوحدة">${esc(m.unit)}</td>
-                <td data-label="الرصيد الحالي"><span class="mono">${fmt(stock)}</span> ${stock <= 0 ? '<span class="pill buy">نفد المخزون</span>' : ''}</td>
-            </tr>`;
-          }).join('')
-        : '<tr><td colspan="3" class="empty-cell">لا توجد مواد خام مسجلة بعد. ابدأ بالخطوة 1.</td></tr>';
-
-    currentRecipesBody.innerHTML = recipes.length
-        ? recipes.map((r) => `<tr>
-                <td data-label="الوجبة"><strong>${esc(r.meal_key)}</strong></td>
-                <td data-label="المادة الخام"><span class="tag">${esc(r.material_name)}</span></td>
-                <td data-label="الاستهلاك / وجبة"><span class="mono">${fmt(r.quantity_per_unit)}</span> ${esc(r.unit)}</td>
-            </tr>`).join('')
-        : '<tr><td colspan="3" class="empty-cell">لا توجد وصفات مسجلة بعد. أضف مكوّناً في الخطوة 2.</td></tr>';
-
+    fillTable('currentMaterialsBody', 'material', 4, 'لا توجد مواد خام مسجلة بعد.', (m) => String(m.material_name), (m, i) => {
+        const stock = Number(m.current_stock || 0);
+        return `<td data-label="المادة الخام"><strong>${esc(m.material_name)}</strong></td>
+            <td data-label="الوحدة">${esc(m.unit)}</td>
+            <td data-label="الرصيد الحالي"><span class="mono">${fmt(stock)}</span> ${stock <= 0 ? '<span class="pill buy">نفد المخزون</span>' : ''}</td>
+            <td data-label="إجراءات">${rowActions('material', i, `<button type="button" class="act primary" data-stock="${i}">＋ تزويد</button>`)}</td>`;
+    });
+    fillTable('currentRecipesBody', 'recipe', 4, 'لا توجد وصفات مسجلة بعد.', (r) => `${r.meal_key} ${r.material_name}`, (r, i) =>
+        `<td data-label="الوجبة"><strong>${esc(r.meal_key)}</strong></td>
+         <td data-label="المادة الخام"><span class="tag">${esc(r.material_name)}</span></td>
+         <td data-label="الاستهلاك / وجبة"><span class="mono">${fmt(r.quantity_per_unit)}</span> ${esc(r.unit)}</td>
+         <td data-label="إجراءات">${rowActions('recipe', i)}</td>`);
     fillDatalists();
 }
 
+function renderSales() {
+    const q = document.querySelector('.ops-search[data-kind="sales"]').value.trim().toLowerCase();
+    const html = ops.sales.map((s, i) => `${s.meal_key} ${s.sale_date}`.toLowerCase().includes(q) ? `<tr>
+        <td data-label="التاريخ">${esc(String(s.sale_date).slice(0, 10))}</td>
+        <td data-label="الوجبة"><strong>${esc(s.meal_key)}</strong></td>
+        <td data-label="المحضّر">${fmt(s.prepared_qty)}</td>
+        <td data-label="المباع">${fmt(s.sold_qty)}</td>
+        <td data-label="الفائض">${fmt(Math.max(0, s.prepared_qty - s.sold_qty))}</td>
+        <td data-label="إجراءات">${rowActions('sales', i)}</td></tr>` : '').join('');
+    $('salesBody').innerHTML = html || `<tr><td colspan="6" class="empty-cell">${ops.salesError || (ops.sales.length ? 'لا توجد نتائج مطابقة' : 'لا توجد مبيعات مسجلة بعد.')}</td></tr>`;
+}
+
 async function loadOperationalData() {
-    const providerId = Number(providerIdInput.value);
+    const providerId = pid();
     if (!providerId) return;
 
     refreshOpsBtn.disabled = true;
     refreshOpsBtn.innerHTML = 'جاري التحديث<span class="spinner"></span>';
-    try {
-        const [matData, recData] = await Promise.all([
-            api(`/forecast/materials/${providerId}`),
-            api(`/forecast/recipes/${providerId}`),
-        ]);
-        ops.materials = matData.materials || [];
-        ops.recipes = recData.recipes || [];
-        renderOps();
-    } catch (err) {
-        currentMaterialsBody.innerHTML = '<tr><td colspan="3" class="empty-cell">تعذر تحميل البيانات</td></tr>';
-        currentRecipesBody.innerHTML = '<tr><td colspan="3" class="empty-cell">تعذر تحميل البيانات</td></tr>';
-        toast(err.message, 'error');
-    } finally {
-        refreshOpsBtn.disabled = false;
-        refreshOpsBtn.textContent = 'تحديث البيانات';
+    // كل جدول يُحمّل مستقلاً حتى لا يُسقط فشلُ أحدها البقية
+    const [mat, rec, sal] = await Promise.allSettled([
+        api(`/forecast/materials/${providerId}`),
+        api(`/forecast/recipes/${providerId}`),
+        api(`/forecast/sales/${providerId}`),
+    ]);
+    ops.materials = mat.value?.materials || [];
+    ops.recipes = rec.value?.recipes || [];
+    ops.sales = sal.value?.sales || [];
+    ops.salesError = sal.status === 'rejected' ? esc(sal.reason.message) : '';
+    renderOps();
+    renderSales();
+    const failed = [mat, rec].find((r) => r.status === 'rejected');
+    if (failed) toast(failed.reason.message, 'error');
+    refreshOpsBtn.disabled = false;
+    refreshOpsBtn.textContent = 'تحديث البيانات';
+}
+
+/* ---------- نوافذ الإضافة والتعديل ---------- */
+const TITLES = {
+    material: ['إضافة مادة خام', 'تعديل مادة خام', 'حفظ / تزويد المخزون'],
+    recipe: ['إضافة مكوّن وصفة', 'تعديل مكوّن وصفة', 'حفظ مكوّن الوصفة'],
+    sales: ['تسجيل مبيعات يومية', 'تعديل سجل مبيعات', 'تسجيل المبيعات وخصم المخزون'],
+};
+
+function setUnit(value) {
+    const sel = $('materialUnit');
+    if (![...sel.options].some((o) => o.value === value)) sel.add(new Option(value, value));
+    sel.value = value;
+}
+
+function openForm(kind, item = null, preset = {}) {
+    const form = $(`${kind}Form`);
+    form.reset();
+    editing[kind] = item;
+    form.querySelectorAll('.invalid').forEach((el) => el.classList.remove('invalid'));
+    form.querySelector('.modal-error').hidden = true;
+    const info = $(`${kind}Info`);
+    info.hidden = true;
+    $(`${kind}Title`).textContent = TITLES[kind][item ? 1 : 0];
+    form.querySelector('[type="submit"]').textContent = item ? 'حفظ التعديلات' : TITLES[kind][2];
+
+    if (kind === 'material') {
+        $('minStockGroup').hidden = !item;
+        document.querySelector('label[for="materialStock"]').textContent = item ? 'الرصيد الحالي (القيمة الجديدة)' : 'الكمية المضافة';
+        const src = item || preset;
+        $('materialName').value = src.material_name || '';
+        if (src.unit) setUnit(src.unit);
+        $('materialStock').value = item ? item.current_stock : preset.quantity ?? 10;
+        $('materialMin').value = item?.min_stock ?? '';
     }
+    if (kind === 'recipe') {
+        $('recipeMealKey').readOnly = !!item;
+        recipeMaterialSelect.disabled = !!item;
+        $('recipeMealKey').value = item?.meal_key || preset.meal_key || '';
+        recipeMaterialSelect.value = item ? materialIdOf(item) ?? '' : '';
+        $('recipeQtyPerUnit').value = item?.quantity_per_unit ?? '';
+    }
+    if (kind === 'sales') {
+        $('salesMealKey').readOnly = salesDateInput.readOnly = !!item;
+        $('salesMealKey').value = item?.meal_key || preset.meal_key || '';
+        salesDateInput.value = item ? String(item.sale_date).slice(0, 10) : isoDate(new Date());
+        if (item) {
+            $('preparedQty').value = item.prepared_qty;
+            $('soldQty').value = item.sold_qty;
+            info.textContent = 'سيُعاد حساب رصيد المواد الخام حسب فرق الكمية المباعة.';
+            info.hidden = false;
+        }
+        updateSalesPreview();
+    }
+    $(`${kind}Dialog`).showModal();
 }
 
 async function runForm(form, task) {
     const btn = form.querySelector('button[type="submit"]');
+    const error = form.querySelector('.modal-error');
     const label = btn.textContent;
     btn.disabled = true;
     btn.innerHTML = 'جاري الحفظ<span class="spinner"></span>';
-    try { await task(); }
-    catch (err) { toast(err.message, 'error'); }
-    finally { btn.disabled = false; btn.textContent = label; }
+    error.hidden = true;
+    try {
+        const data = await task();
+        form.closest('dialog').close();
+        toast(data.message || 'تم الحفظ');
+        await loadOperationalData();
+    } catch (err) {
+        error.textContent = err.message;
+        error.hidden = false;
+    } finally {
+        btn.disabled = false;
+        btn.textContent = label;
+    }
 }
 
 const fail = (msg, el) => { el.classList.add('invalid'); el.focus(); throw new Error(msg); };
 document.querySelectorAll('.ops-box input, .ops-box select').forEach((el) =>
     el.addEventListener('input', () => el.classList.remove('invalid'))
 );
-
-refreshOpsBtn.addEventListener('click', loadOperationalData);
-providerIdInput.addEventListener('change', loadOperationalData);
 
 materialForm.addEventListener('submit', (e) => {
     e.preventDefault();
@@ -662,15 +748,12 @@ materialForm.addEventListener('submit', (e) => {
         const material_name = nameEl.value.trim();
         const current_stock = Number(stockEl.value);
         if (!material_name) fail('أدخل اسم المادة الخام', nameEl);
-        if (!(current_stock >= 0) || stockEl.value === '') fail('أدخل كمية صحيحة (0 أو أكبر)', stockEl);
-
-        const data = await api('/forecast/materials', {
-            provider_id: Number(providerIdInput.value), material_name, unit: $('materialUnit').value, current_stock,
-        });
-        toast(data.message || 'تم حفظ المادة الخام');
-        materialForm.reset();
-        $('materialStock').value = '10';
-        await loadOperationalData();
+        if (stockEl.value === '' || !(current_stock >= 0)) fail('أدخل كمية صحيحة (0 أو أكبر)', stockEl);
+        const body = { provider_id: pid(), material_name, unit: $('materialUnit').value, current_stock };
+        if (!editing.material) return api('/forecast/materials', body);
+        const min = $('materialMin').value;
+        if (min !== '') body.min_stock = Number(min);
+        return api(`/forecast/materials/${editing.material.material_id}`, body, 'PUT');
     });
 });
 
@@ -685,12 +768,9 @@ recipeForm.addEventListener('submit', (e) => {
         if (!meal_key) fail('أدخل اسم الوجبة', mealEl);
         if (!material_id) fail('اختر المادة الخام', recipeMaterialSelect);
         if (!(quantity_per_unit > 0)) fail('أدخل كمية استهلاك أكبر من صفر', qtyEl);
-
-        const data = await api('/forecast/recipes', { meal_key, material_id, quantity_per_unit });
-        toast(data.message || 'تم حفظ مكوّن الوصفة');
-        qtyEl.value = '';
-        recipeMaterialSelect.value = '';
-        await loadOperationalData();
+        return editing.recipe
+            ? api(`/forecast/recipes/${material_id}`, { provider_id: pid(), meal_key, quantity_per_unit }, 'PUT')
+            : api('/forecast/recipes', { provider_id: pid(), meal_key, material_id, quantity_per_unit });
     });
 });
 
@@ -719,14 +799,76 @@ salesForm.addEventListener('submit', (e) => {
         if (!meal_key) fail('أدخل اسم الوجبة', mealEl);
         if (!salesDateInput.value) fail('اختر تاريخ البيع', salesDateInput);
         if (sold_qty > prepared_qty) fail('الكمية المباعة لا يمكن أن تتجاوز المحضّرة', $('soldQty'));
-
-        const data = await api('/forecast/sales', {
-            provider_id: Number(providerIdInput.value), meal_key, sale_date: salesDateInput.value, prepared_qty, sold_qty,
-        });
-        toast(data.message || 'تم تسجيل المبيعات');
-        await loadOperationalData();
+        const body = { provider_id: pid(), meal_key, sale_date: salesDateInput.value, prepared_qty, sold_qty };
+        return api('/forecast/sales', body, editing.sales ? 'PUT' : 'POST');
     });
 });
+
+/* ---------- الحذف ---------- */
+function confirmAction(text) {
+    const dlg = $('confirmDialog');
+    $('confirmText').textContent = text;
+    dlg.returnValue = '';
+    dlg.showModal();
+    $('confirmNo').focus();
+    return new Promise((resolve) => dlg.addEventListener('close', () => resolve(dlg.returnValue === 'yes'), { once: true }));
+}
+$('confirmYes').addEventListener('click', () => $('confirmDialog').close('yes'));
+$('confirmNo').addEventListener('click', () => $('confirmDialog').close());
+
+async function removeItem(kind, item) {
+    let path, question;
+    if (kind === 'material') {
+        const used = ops.recipes.filter((r) => materialIdOf(r) === item.material_id).length;
+        question = `حذف المادة «${item.material_name}»؟` + (used ? ` سيُحذف معها ${used} من مكوّنات الوصفات.` : '');
+        path = `/forecast/materials/${item.material_id}?provider_id=${pid()}${used ? '&cascade=1' : ''}`;
+    } else if (kind === 'recipe') {
+        question = `حذف «${item.material_name}» من وصفة «${item.meal_key}»؟`;
+        path = `/forecast/recipes/${materialIdOf(item)}?provider_id=${pid()}&meal_key=${encodeURIComponent(item.meal_key)}`;
+    } else {
+        const date = String(item.sale_date).slice(0, 10);
+        question = `حذف كل مبيعات «${item.meal_key}» بتاريخ ${date}؟ وستعود المواد المستهلكة إلى المخزون.`;
+        path = `/forecast/sales?provider_id=${pid()}&meal_key=${encodeURIComponent(item.meal_key)}&sale_date=${date}`;
+    }
+    if (!(await confirmAction(question))) return;
+    try {
+        const data = await api(path, undefined, 'DELETE');
+        toast(data.message || 'تم الحذف');
+        await loadOperationalData();
+    } catch (err) {
+        toast(err.message, 'error');
+    }
+}
+
+document.addEventListener('click', (e) => {
+    const btn = e.target.closest('button');
+    if (!btn) return;
+    const d = btn.dataset;
+    if (btn.hasAttribute('data-close')) btn.closest('dialog').close();
+    else if (d.add) openForm(d.add);
+    else if (d.edit) openForm(d.edit, ops[d.edit === 'sales' ? 'sales' : `${d.edit}s`][d.i]);
+    else if (d.del) removeItem(d.del, ops[d.del === 'sales' ? 'sales' : `${d.del}s`][d.i]);
+    else if (d.stock) openForm('material', null, ops.materials[d.stock]);
+    else if (d.topup) {
+        const m = state.materials[d.topup];
+        openForm('material', null, { material_name: m.name, unit: m.unit, quantity: m.recommended_purchase_qty || 1 });
+    }
+    else if (d.sale) openForm('sales', null, { meal_key: decodeURIComponent(d.sale) });
+    else if (d.recipe) openForm('recipe', null, { meal_key: decodeURIComponent(d.recipe) });
+    else if (d.tab) {
+        document.querySelectorAll('.tab').forEach((t) => {
+            t.classList.toggle('active', t === btn);
+            t.setAttribute('aria-selected', t === btn);
+            $(`panel-${t.dataset.tab}`).hidden = t !== btn;
+        });
+    }
+});
+
+document.querySelectorAll('.ops-search').forEach((el) =>
+    el.addEventListener('input', () => (el.dataset.kind === 'sales' ? renderSales() : renderOps()))
+);
+refreshOpsBtn.addEventListener('click', loadOperationalData);
+providerIdInput.addEventListener('change', loadOperationalData);
 
 /* ---------- تحديد المزود المسجّل دخوله تلقائياً ---------- */
 function parseJwtPayload(token) {
@@ -774,9 +916,7 @@ function getAuthenticatedProviderId() {
         localStorage.getItem('user_id');
     if (directId && Number(directId) > 0) return Number(directId);
 
-    const token = localStorage.getItem('token') || localStorage.getItem('authToken');
-const headers = { 'Content-Type': 'application/json' };
-if (token) headers['Authorization'] = `Bearer ${token}`;
+        const token = localStorage.getItem('token') || localStorage.getItem('authToken');
 
     if (token) {
         const payload = parseJwtPayload(token);
@@ -798,7 +938,6 @@ function applyAuthenticatedProvider() {
     hint.className = 'hint';
     hint.textContent = 'تم تحديده تلقائياً من حسابك.';
     providerIdInput.closest('.form-group').appendChild(hint);
-    return true;
     state.providerId = id;
     return true;
 }

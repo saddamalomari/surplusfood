@@ -344,3 +344,42 @@ option:disabled { color: var(--muted); }
 }
 
 input.locked { background: var(--track); color: var(--muted); cursor: not-allowed; }
+/* ========== التصميم المطوّر ========== */
+:root { --radius: 18px; --shadow: 0 1px 2px rgba(15,40,38,.05), 0 12px 32px -12px rgba(15,40,38,.14); }
+.topbar { box-shadow: 0 6px 24px -12px rgba(0,0,0,.5); }
+.controls-card { border-top: 4px solid var(--primary); padding: 26px; background: linear-gradient(160deg, var(--primary-soft), transparent 45%), var(--card); }
+h1 { font-size: 1.6rem; }
+.stat-card { position: relative; overflow: hidden; transition: transform .18s, box-shadow .18s; }
+.stat-card::after { content: ""; position: absolute; inset-block: 16px; inset-inline-start: 0; width: 4px; border-radius: 4px; background: var(--primary); }
+.stat-card:nth-child(2)::after, .ring-card::after { background: var(--accent); }
+.stat-card:nth-child(3)::after { background: var(--danger); }
+.stat-card:hover { transform: translateY(-3px); }
+.stat-value { font-size: 2.3rem; }
+
+.actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.act { border: 1px solid var(--border); background: var(--card); color: var(--text); border-radius: 8px; padding: 4px 11px; font: inherit; font-size: .8rem; font-weight: 600; cursor: pointer; white-space: nowrap; transition: .15s; }
+.act:hover { border-color: var(--primary); color: var(--primary); }
+.act.primary { background: var(--primary-soft); border-color: transparent; color: var(--primary); }
+.act.danger { color: var(--danger); }
+.act.danger:hover { background: var(--danger-soft); border-color: var(--danger); }
+.btn-danger { flex: 1; background: var(--danger); color: #fff; }
+:root[data-theme="dark"] .btn-danger { color: #3b1613; }
+.toolbar .btn-add { width: auto; margin-inline-start: auto; }
+
+.tabs { display: flex; gap: 4px; background: var(--track); padding: 4px; border-radius: 12px; margin-bottom: 16px; overflow-x: auto; }
+.tab { flex: 1; border: none; background: transparent; color: var(--muted); border-radius: 9px; padding: 9px 14px; font: inherit; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.tab.active { background: var(--card); color: var(--primary); box-shadow: 0 1px 4px rgba(0,0,0,.12); }
+.tab .count-badge { margin-inline-start: 4px; }
+
+dialog .ops-box { border: none; border-radius: 0; background: none; padding: 22px; }
+dialog .modal-actions .btn-secondary { min-width: 90px; }
+input[readonly], select:disabled { background: var(--track); color: var(--muted); }
+[hidden] { display: none !important; }
+/* الإشعارات فوق المحتوى */
+.toasts { z-index: 60; }
+
+@media (max-width: 720px) {
+    .toolbar .btn-add { width: 100%; }
+    .actions { justify-content: flex-end; }
+}
+@media print { #materialsCard th:last-child, #materialsCard td:last-child { display: none !important; } }

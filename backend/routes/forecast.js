@@ -1,13 +1,48 @@
-
 const express = require('express');
 const router = express.Router();
 const db = require('../config/db');
+const { authenticateToken } = require('../middleware/authMiddleware');
 
 const AI_SERVICE_URL = (process.env.AI_SERVICE_URL || '')
     .trim()
     .replace(/\/+$/, '');
 
 const MAX_QUANTITY = 1000000;
+
+// --------------------------------------------------
+// Access control
+// --------------------------------------------------
+
+// A restaurant may only touch its own data (provider_id = its user_id).
+// Admins may access any provider.
+function ownProviderOnly(req, res, next) {
+    const { user_id, role, is_verified } = req.user || {};
+
+    if (role === 'admin') return next();
+
+    if (role !== 'restaurant' || !is_verified || !user_id) {
+        return res.status(403).json({ error: 'هذه العملية متاحة للمطاعم الموثّقة فقط.' });
+    }
+
+    const requested = [
+        req.params.providerId,
+        req.query.provider_id,
+        req.body?.provider_id,
+        req.body?.restaurant_id
+    ];
+
+    if (requested.some((id) => id !== undefined && id !== null && Number(id) !== Number(user_id))) {
+        return res.status(403).json({ error: 'لا يمكنك الوصول إلى بيانات مزود آخر.' });
+    }
+
+    if (req.method === 'POST' || req.method === 'PUT') {
+        req.body = { ...req.body, provider_id: Number(user_id) };
+    }
+
+    return next();
+}
+
+const providerOnly = [authenticateToken, ownProviderOnly];
 
 // --------------------------------------------------
 // Shared validation helpers
@@ -107,7 +142,7 @@ function sendServerError(res, label, error) {
 // 1. Record daily sales and deduct recipe materials
 // --------------------------------------------------
 
-router.post('/sales', async (req, res) => {
+router.post('/sales', providerOnly, async (req, res) => {
     const {
         provider_id,
         meal_key,
@@ -270,7 +305,7 @@ router.post('/sales', async (req, res) => {
 // 2. Generate AI forecast
 // --------------------------------------------------
 
-router.post('/generate', async (req, res) => {
+router.post('/generate', providerOnly, async (req, res) => {
     const {
         provider_id,
         target_date = null,
@@ -326,7 +361,8 @@ router.post('/generate', async (req, res) => {
                     target_date,
                     safety_factor: safetyFactor
                 }),
-                signal: AbortSignal.timeout(25000)
+                // الخدمة المجانية قد تحتاج قرابة دقيقة لتستيقظ
+                signal: AbortSignal.timeout(60000)
             }
         );
     } catch (error) {
@@ -451,7 +487,7 @@ router.get('/charity-donations/:charityId', async (req, res) => {
 // 5. Convert surplus into a meal
 // --------------------------------------------------
 
-router.post('/convert-surplus-to-meal', async (req, res) => {
+router.post('/convert-surplus-to-meal', providerOnly, async (req, res) => {
     const body = req.body || {};
 
     const {
@@ -614,7 +650,14 @@ router.post('/convert-surplus-to-meal', async (req, res) => {
         await conn.beginTransaction();
 
         // Resolve restaurant by restaurant_id or user_id.
-        const [restaurantRows] = await conn.query(
+        // A restaurant is matched by user_id only, so its id can never
+        // collide with another restaurant's restaurant_id.
+        const [restaurantRows] = req.user.role !== 'admin'
+            ? await conn.query(
+                'SELECT restaurant_id FROM restaurants WHERE user_id = ? LIMIT 1 FOR UPDATE',
+                [req.user.user_id]
+            )
+            : await conn.query(
             `SELECT restaurant_id
              FROM restaurants
              WHERE restaurant_id = ?
@@ -851,7 +894,7 @@ router.post('/convert-surplus-to-meal', async (req, res) => {
 // 6. Get raw materials for a provider
 // --------------------------------------------------
 
-router.get('/materials/:providerId', async (req, res) => {
+router.get('/materials/:providerId', providerOnly, async (req, res) => {
     const providerId = Number(req.params.providerId);
 
     if (!isPositiveInteger(providerId)) {
@@ -894,7 +937,7 @@ router.get('/materials/:providerId', async (req, res) => {
 // 7. Add a raw material or increase existing stock
 // --------------------------------------------------
 
-router.post('/materials', async (req, res) => {
+router.post('/materials', providerOnly, async (req, res) => {
     const body = req.body || {};
 
     const {
@@ -1053,7 +1096,7 @@ router.post('/materials', async (req, res) => {
 // 8. Get recipes belonging to a provider
 // --------------------------------------------------
 
-router.get('/recipes/:providerId', async (req, res) => {
+router.get('/recipes/:providerId', providerOnly, async (req, res) => {
     const providerId = Number(req.params.providerId);
 
     if (!isPositiveInteger(providerId)) {
@@ -1095,7 +1138,7 @@ router.get('/recipes/:providerId', async (req, res) => {
 // 9. Add or update a recipe component
 // --------------------------------------------------
 
-router.post('/recipes', async (req, res) => {
+router.post('/recipes', providerOnly, async (req, res) => {
     const body = req.body || {};
 
     const {
@@ -1233,10 +1276,347 @@ router.post('/recipes', async (req, res) => {
 });
 
 // --------------------------------------------------
+// Edit / delete helpers
+// --------------------------------------------------
+
+// Runs work inside a transaction. work() returns [status, body].
+async function inTransaction(res, label, work) {
+    let conn;
+
+    try {
+        conn = await db.getConnection();
+        await conn.beginTransaction();
+
+        const [status, body] = await work(conn);
+
+        if (status < 400) {
+            await conn.commit();
+        } else {
+            await conn.rollback();
+        }
+
+        return res.status(status).json(body);
+    } catch (error) {
+        if (conn) {
+            try {
+                await conn.rollback();
+            } catch (rollbackError) {
+                console.error(`${label} rollback failed:`, rollbackError);
+            }
+        }
+
+        return sendServerError(res, label, error);
+    } finally {
+        if (conn) {
+            conn.release();
+        }
+    }
+}
+
+const invalid = (res) => res.status(400).json({ error: 'بيانات غير صحيحة.' });
+
+// All sales rows of one meal on one day (POST /sales may create several).
+async function findSales(conn, providerId, mealKey, saleDate) {
+    const [rows] = await conn.query(
+        `SELECT sold_qty FROM daily_sales_history
+         WHERE provider_id = ? AND meal_key = ? AND DATE(sale_date) = ?
+         FOR UPDATE`,
+        [providerId, mealKey, saleDate]
+    );
+
+    return {
+        count: rows.length,
+        sold: rows.reduce((sum, row) => sum + Number(row.sold_qty), 0)
+    };
+}
+
+async function deleteSales(conn, providerId, mealKey, saleDate) {
+    await conn.query(
+        `DELETE FROM daily_sales_history
+         WHERE provider_id = ? AND meal_key = ? AND DATE(sale_date) = ?`,
+        [providerId, mealKey, saleDate]
+    );
+}
+
+// soldDelta > 0 deducts more stock, soldDelta < 0 returns stock.
+// Returns the name of the first material with insufficient stock, or null.
+async function adjustStock(conn, providerId, mealKey, soldDelta) {
+    if (soldDelta === 0) return null;
+
+    const [items] = await conn.query(
+        `SELECT r.material_id, r.quantity_per_unit, m.current_stock, m.name
+         FROM recipes r
+         INNER JOIN raw_materials m ON m.material_id = r.material_id
+         WHERE r.meal_key = ? AND m.provider_id = ?
+         FOR UPDATE`,
+        [mealKey, providerId]
+    );
+
+    const short = items.find(
+        (item) => soldDelta * Number(item.quantity_per_unit) > Number(item.current_stock)
+    );
+
+    if (short) return short.name;
+
+    for (const item of items) {
+        await conn.query(
+            `UPDATE raw_materials
+             SET current_stock = current_stock - ?, updated_at = NOW()
+             WHERE material_id = ? AND provider_id = ?`,
+            [soldDelta * Number(item.quantity_per_unit), item.material_id, providerId]
+        );
+    }
+
+    return null;
+}
+
+// --------------------------------------------------
+// Edit / delete raw materials
+// --------------------------------------------------
+
+router.put('/materials/:materialId', providerOnly, async (req, res) => {
+    const body = req.body || {};
+    const materialId = Number(req.params.materialId);
+    const providerId = Number(body.provider_id);
+    const name = typeof body.material_name === 'string' ? body.material_name.trim() : '';
+    const unit = typeof body.unit === 'string' ? body.unit.trim() : '';
+    const hasMin = body.min_stock !== undefined && body.min_stock !== null;
+
+    if (
+        !isPositiveInteger(materialId) ||
+        !isPositiveInteger(providerId) ||
+        !name ||
+        !unit ||
+        !isNonNegativeNumber(body.current_stock) ||
+        Number(body.current_stock) > MAX_QUANTITY ||
+        (hasMin && (!isNonNegativeNumber(body.min_stock) || Number(body.min_stock) > MAX_QUANTITY))
+    ) {
+        return invalid(res);
+    }
+
+    return inTransaction(res, 'Error updating material', async (conn) => {
+        const [duplicate] = await conn.query(
+            `SELECT material_id FROM raw_materials
+             WHERE provider_id = ? AND name = ? AND material_id <> ? LIMIT 1`,
+            [providerId, name, materialId]
+        );
+
+        if (duplicate.length) return [409, { error: 'توجد مادة أخرى بنفس الاسم.' }];
+
+        const [result] = await conn.query(
+            `UPDATE raw_materials
+             SET name = ?, unit = ?, current_stock = ?,
+                 min_stock = COALESCE(?, min_stock), updated_at = NOW()
+             WHERE material_id = ? AND provider_id = ?`,
+            [name, unit, Number(body.current_stock), hasMin ? Number(body.min_stock) : null, materialId, providerId]
+        );
+
+        if (!result.affectedRows) return [404, { error: 'المادة غير موجودة.' }];
+
+        return [200, { message: 'تم تعديل المادة بنجاح.' }];
+    });
+});
+
+router.delete('/materials/:materialId', providerOnly, async (req, res) => {
+    const materialId = Number(req.params.materialId);
+    const providerId = Number(req.query.provider_id);
+
+    if (!isPositiveInteger(materialId) || !isPositiveInteger(providerId)) {
+        return invalid(res);
+    }
+
+    return inTransaction(res, 'Error deleting material', async (conn) => {
+        const [owned] = await conn.query(
+            `SELECT material_id FROM raw_materials
+             WHERE material_id = ? AND provider_id = ? FOR UPDATE`,
+            [materialId, providerId]
+        );
+
+        if (!owned.length) return [404, { error: 'المادة غير موجودة.' }];
+
+        const [used] = await conn.query(
+            'SELECT recipe_id FROM recipes WHERE material_id = ? LIMIT 1',
+            [materialId]
+        );
+
+        if (used.length && req.query.cascade !== '1') {
+            return [409, { error: 'المادة مستخدمة في وصفات.' }];
+        }
+
+        await conn.query('DELETE FROM recipes WHERE material_id = ?', [materialId]);
+        await conn.query('DELETE FROM raw_materials WHERE material_id = ?', [materialId]);
+
+        return [200, { message: 'تم حذف المادة.' }];
+    });
+});
+
+// --------------------------------------------------
+// Edit / delete recipe components
+// --------------------------------------------------
+
+router.put('/recipes/:materialId', providerOnly, async (req, res) => {
+    const body = req.body || {};
+    const materialId = Number(req.params.materialId);
+    const providerId = Number(body.provider_id);
+    const mealKey = typeof body.meal_key === 'string' ? body.meal_key.trim().toLowerCase() : '';
+
+    if (
+        !isPositiveInteger(materialId) ||
+        !isPositiveInteger(providerId) ||
+        !mealKey ||
+        !isPositiveNumber(body.quantity_per_unit) ||
+        Number(body.quantity_per_unit) > MAX_QUANTITY
+    ) {
+        return invalid(res);
+    }
+
+    try {
+        const [result] = await db.query(
+            `UPDATE recipes r
+             INNER JOIN raw_materials m ON m.material_id = r.material_id
+             SET r.quantity_per_unit = ?
+             WHERE r.material_id = ? AND r.meal_key = ? AND m.provider_id = ?`,
+            [Number(body.quantity_per_unit), materialId, mealKey, providerId]
+        );
+
+        if (!result.affectedRows) return res.status(404).json({ error: 'المكوّن غير موجود.' });
+
+        return res.status(200).json({ message: 'تم تعديل المكوّن.' });
+    } catch (error) {
+        return sendServerError(res, 'Error updating recipe', error);
+    }
+});
+
+router.delete('/recipes/:materialId', providerOnly, async (req, res) => {
+    const materialId = Number(req.params.materialId);
+    const providerId = Number(req.query.provider_id);
+    const mealKey = typeof req.query.meal_key === 'string' ? req.query.meal_key.trim().toLowerCase() : '';
+
+    if (!isPositiveInteger(materialId) || !isPositiveInteger(providerId) || !mealKey) {
+        return invalid(res);
+    }
+
+    try {
+        const [result] = await db.query(
+            `DELETE r FROM recipes r
+             INNER JOIN raw_materials m ON m.material_id = r.material_id
+             WHERE r.material_id = ? AND r.meal_key = ? AND m.provider_id = ?`,
+            [materialId, mealKey, providerId]
+        );
+
+        if (!result.affectedRows) return res.status(404).json({ error: 'المكوّن غير موجود.' });
+
+        return res.status(200).json({ message: 'تم حذف المكوّن.' });
+    } catch (error) {
+        return sendServerError(res, 'Error deleting recipe', error);
+    }
+});
+
+// --------------------------------------------------
+// List / edit / delete daily sales
+// --------------------------------------------------
+
+router.get('/sales/:providerId', providerOnly, async (req, res) => {
+    const providerId = Number(req.params.providerId);
+
+    if (!isPositiveInteger(providerId)) return invalid(res);
+
+    try {
+        const [rows] = await db.query(
+            `SELECT meal_key,
+                    DATE_FORMAT(sale_date, '%Y-%m-%d') AS day,
+                    SUM(prepared_qty) AS prepared_qty,
+                    SUM(sold_qty) AS sold_qty
+             FROM daily_sales_history
+             WHERE provider_id = ?
+             GROUP BY meal_key, day
+             ORDER BY day DESC, meal_key ASC
+             LIMIT 200`,
+            [providerId]
+        );
+
+        return res.status(200).json({
+            sales: rows.map((row) => ({
+                meal_key: row.meal_key,
+                sale_date: row.day,
+                prepared_qty: Number(row.prepared_qty),
+                sold_qty: Number(row.sold_qty)
+            }))
+        });
+    } catch (error) {
+        return sendServerError(res, 'Error fetching sales', error);
+    }
+});
+
+router.put('/sales', providerOnly, async (req, res) => {
+    const body = req.body || {};
+    const providerId = Number(body.provider_id);
+    const mealKey = typeof body.meal_key === 'string' ? body.meal_key.trim().toLowerCase() : '';
+    const saleDate = body.sale_date;
+    const preparedQty = Number(body.prepared_qty);
+    const soldQty = Number(body.sold_qty);
+
+    if (
+        !isPositiveInteger(providerId) ||
+        !mealKey ||
+        !isValidSqlDate(saleDate) ||
+        !isNonNegativeNumber(body.prepared_qty) ||
+        !isNonNegativeNumber(body.sold_qty) ||
+        !Number.isSafeInteger(preparedQty) ||
+        !Number.isSafeInteger(soldQty) ||
+        preparedQty > MAX_QUANTITY ||
+        soldQty > preparedQty
+    ) {
+        return invalid(res);
+    }
+
+    return inTransaction(res, 'Error updating sales', async (conn) => {
+        const old = await findSales(conn, providerId, mealKey, saleDate);
+
+        if (!old.count) return [404, { error: 'السجل غير موجود.' }];
+
+        const short = await adjustStock(conn, providerId, mealKey, soldQty - old.sold);
+
+        if (short) return [409, { error: `المخزون غير كافٍ للمادة: ${short}` }];
+
+        await deleteSales(conn, providerId, mealKey, saleDate);
+        await conn.query(
+            `INSERT INTO daily_sales_history
+                (provider_id, meal_key, sale_date, day_of_week, prepared_qty, sold_qty)
+             VALUES (?, ?, ?, DAYOFWEEK(?), ?, ?)`,
+            [providerId, mealKey, saleDate, saleDate, preparedQty, soldQty]
+        );
+
+        return [200, { message: 'تم تعديل السجل وتحديث المخزون.' }];
+    });
+});
+
+router.delete('/sales', providerOnly, async (req, res) => {
+    const providerId = Number(req.query.provider_id);
+    const mealKey = typeof req.query.meal_key === 'string' ? req.query.meal_key.trim().toLowerCase() : '';
+    const saleDate = req.query.sale_date;
+
+    if (!isPositiveInteger(providerId) || !mealKey || !isValidSqlDate(saleDate)) {
+        return invalid(res);
+    }
+
+    return inTransaction(res, 'Error deleting sales', async (conn) => {
+        const old = await findSales(conn, providerId, mealKey, saleDate);
+
+        if (!old.count) return [404, { error: 'السجل غير موجود.' }];
+
+        await adjustStock(conn, providerId, mealKey, -old.sold);
+        await deleteSales(conn, providerId, mealKey, saleDate);
+
+        return [200, { message: 'تم حذف السجل وإرجاع المواد إلى المخزون.' }];
+    });
+});
+
+// --------------------------------------------------
 // 10. Get saved forecasts for a provider
 // --------------------------------------------------
 
-router.get('/:providerId', async (req, res) => {
+router.get('/:providerId', providerOnly, async (req, res) => {
     const providerId = Number(req.params.providerId);
     const { targetDate } = req.query;
 
